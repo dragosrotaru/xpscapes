@@ -11,26 +11,53 @@ export class DesktopHttpError extends Error {
   }
 }
 
-export const DESKTOP_CSP = [
+export function buildDesktopCsp(studioOrigin?: string): string {
+  const frameSrc = studioOrigin ? `frame-src 'self' ${studioOrigin}` : "frame-src 'self'"
+  return [
+    "default-src 'self'",
+    "script-src 'self'",
+    "style-src 'self'",
+    "img-src 'self' data:",
+    "connect-src 'self'",
+    frameSrc,
+    "frame-ancestors 'none'",
+    "base-uri 'none'",
+    "form-action 'self'",
+  ].join('; ')
+}
+
+export const DESKTOP_CSP = buildDesktopCsp()
+
+export const EMBEDDED_VAULT_CSP = [
   "default-src 'self'",
   "script-src 'self'",
   "style-src 'self'",
-  "img-src 'self' data:",
-  "connect-src 'self'",
+  "img-src 'self' data: blob:",
   "frame-src 'self'",
-  "frame-ancestors 'none'",
+  "frame-ancestors 'self'",
+  "connect-src 'self'",
   "base-uri 'none'",
   "form-action 'self'",
 ].join('; ')
 
 /** Hardened local desktop security headers: no CORS, strict CSP, no framing, no MIME sniffing. */
-export function applyDesktopHeaders(res: ServerResponse): void {
-  res.setHeader('Content-Security-Policy', DESKTOP_CSP)
+export function applyDesktopHeaders(res: ServerResponse, studioOrigin?: string): void {
+  res.setHeader('Content-Security-Policy', buildDesktopCsp(studioOrigin))
   res.setHeader('X-Content-Type-Options', 'nosniff')
   res.setHeader('X-Frame-Options', 'DENY')
   res.setHeader('Referrer-Policy', 'no-referrer')
   res.setHeader('Cross-Origin-Resource-Policy', 'same-origin')
   res.setHeader('Cross-Origin-Opener-Policy', 'same-origin')
+}
+
+/** Hardened headers for `/embedded-vault/*` framed strictly inside the Desktop Space 3 iframe. */
+export function applyEmbeddedVaultHeaders(res: ServerResponse): void {
+  res.setHeader('Content-Security-Policy', EMBEDDED_VAULT_CSP)
+  res.setHeader('X-Frame-Options', 'SAMEORIGIN')
+  res.setHeader('X-Content-Type-Options', 'nosniff')
+  res.setHeader('Referrer-Policy', 'no-referrer')
+  res.setHeader('Cross-Origin-Resource-Policy', 'same-origin')
+  res.setHeader('Cache-Control', 'no-store')
 }
 
 /**

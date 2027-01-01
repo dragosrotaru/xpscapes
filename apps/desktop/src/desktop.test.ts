@@ -1,8 +1,14 @@
+import { createHmac } from 'node:crypto'
 import { chmodSync, mkdtempSync, mkdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createServer, request as httpRequest, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { policyId } from '@xpscapes/protocol/policy'
+import { recordId } from '@xpscapes/protocol/record'
+import { encodeRelease, RELEASE_NAMESPACE, type Release } from '@xpscapes/protocol/release'
+import { inception, testKey } from '@xpscapes/protocol/testing'
+import { pack } from '@xpscapes/scape-core/package'
 import { afterEach, describe, expect, it } from 'vitest'
 import { startDesktopApp, type RunningDesktopApp } from './app.ts'
 import { computeLatencyStats, parseRustBenchOutput } from './modules/benchmark/_domain/stats.ts'
@@ -645,6 +651,473 @@ describe('@xpscapes/desktop unified app', () => {
     expect(jsRes.text).not.toMatch(/\bplayers\b/i)
     expect(jsRes.text).not.toMatch(/\b(?:innerHTML|outerHTML|insertAdjacentHTML|document\.write)\b/)
     expect(jsRes.text).not.toMatch(/\beval\s*\(|new\s+Function\b/)
+  })
+
+  it('exposes /api/desktop/health with exact HMAC launchProof when launchSecret is provided', async () => {
+    const plainApp = await bootApp()
+    const plainHealth = JSON.parse((await desktopGet(plainApp, '/api/desktop/health')).text) as Record<string, unknown>
+    expect(plainHealth).toEqual({ ok: true, app: 'xpscapes-desktop@1' })
+    expect(plainApp.launchProof).toBeUndefined()
+
+    const secret = 'a'.repeat(64)
+    const app = await bootApp({ launchSecret: secret })
+    const expectedProof = createHmac('sha256', secret).update(`xpscapes-desktop-ready@${app.port}`).digest('hex')
+    expect(app.launchProof).toBe(expectedProof)
+
+    const healthRes = await desktopGet(app, '/api/desktop/health')
+    expect(healthRes.status).toBe(200)
+    const healthJson = JSON.parse(healthRes.text) as Record<string, unknown>
+    expect(healthJson).toEqual({
+      ok: true,
+      app: 'xpscapes-desktop@1',
+      launchProof: expectedProof,
+    })
+  })
+
+  it('serves the full /embedded-vault/* UI with Desktop CSRF (never Vault internal token) and blocks traversal', async () => {
+    const app = await bootApp()
+
+    // Fetch Vault's own HTML directly on its loopback port so we can prove its internal CSRF never leaks.
+    const directVaultHtml = await rawHttp({
+      port: app.vaultPort,
+      path: '/',
+      headers: { Host: `127.0.0.1:${app.vaultPort}`, 'Sec-Fetch-Site': 'same-origin' },
+    })
+    expect(directVaultHtml.status).toBe(200)
+    const internalTokenMatch = /<meta name="xp-csrf" content="([0-9a-f]{64})" \/>/.exec(directVaultHtml.text)
+    expect(internalTokenMatch).not.toBeNull()
+    const vaultInternalToken = internalTokenMatch![1]!
+    expect(vaultInternalToken).not.toBe(app.csrfToken)
+
+    // /embedded-vault/ serves the full Vault UI with Desktop's CSRF token + xp-base + SAMEORIGIN
+    const embeddedRes = await desktopGet(app, '/embedded-vault/')
+    expect(embeddedRes.status).toBe(200)
+    expect(embeddedRes.headers['x-frame-options']).toBe('SAMEORIGIN')
+    expect(String(embeddedRes.headers['content-security-policy'])).toContain("frame-ancestors 'self'")
+    expect(embeddedRes.text).toContain(`<meta name="xp-csrf" content="${app.csrfToken}" />`)
+    expect(embeddedRes.text).toContain('<meta name="xp-base" content="/embedded-vault" />')
+    expect(embeddedRes.text).toContain('<body class="desktop-embedded">')
+    expect(embeddedRes.text).toContain('href="/embedded-vault/styles.css"')
+    expect(embeddedRes.text).toContain('src="/embedded-vault/app.js"')
+    expect(embeddedRes.text).not.toContain(vaultInternalToken)
+
+    // Static assets under /embedded-vault/*
+    for (const asset of ['/embedded-vault/styles.css', '/embedded-vault/qr.js', '/embedded-vault/app.js']) {
+      const res = await desktopGet(app, asset)
+      expect(res.status, `Expected 200 for ${asset}`).toBe(200)
+      expect(res.headers['x-frame-options']).toBe('SAMEORIGIN')
+    }
+
+    // API reads and mutating POSTs work under /embedded-vault/api/* using Desktop's CSRF token
+    const embHealth = await desktopGet(app, '/embedded-vault/api/health')
+    expect(embHealth.status).toBe(200)
+    expect((JSON.parse(embHealth.text) as Record<string, unknown>).app).toBe('xpscapes-vault@1')
+
+    const embPost = await desktopPost(app, '/embedded-vault/api/identity/config', {
+      displayName: 'Embedded Vault Artist',
+    })
+    expect(embPost.status).toBe(200)
+    const embId = JSON.parse((await desktopGet(app, '/embedded-vault/api/identity')).text) as Record<string, unknown>
+    expect((embId.config as Record<string, unknown>).displayName).toBe('Embedded Vault Artist')
+
+    // /vault-api/ STILL returns 404 (no regression!)
+    expect((await desktopGet(app, '/vault-api/')).status).toBe(404)
+    expect((await desktopGet(app, '/vault-api/index.html')).status).toBe(404)
+
+    // Traversal and smuggling attempts on /embedded-vault/* return 400
+    for (const bad of [
+      '/embedded-vault//evil/index.html',
+      '/embedded-vault/../index.html',
+      '/embedded-vault/%2e%2e/index.html',
+      '/embedded-vault/api/..%2findex.html',
+      '/embedded-vault/api\\health',
+    ]) {
+      const res = await desktopGet(app, bad)
+      expect(res.status, `Expected 400 for ${bad}`).toBe(400)
+    }
+  })
+
+  it('verifies and opens Explore Scapes via POST /api/desktop/explore/open-scape, supports inspectOnly, and fails closed on tampering', async () => {
+    const encoder = new TextEncoder()
+    const deviceKey = testKey('ed25519', 'desktop-explore-device')
+    const recoveryKey = testKey('ed25519', 'desktop-explore-recovery')
+    const firstLog = await inception([deviceKey], [recoveryKey])
+    const person = await recordId('keylog1', firstLog.bytes)
+    const policyBody = { threshold: 1, owners: [person] }
+    const ownerPolicy = { id: await policyId(policyBody), ...policyBody }
+
+    const packed = await pack(
+      new Map([
+        ['scape.pal', encoder.encode('(scape "Signal Ark" :language 2 :used (layer/rings@1))\n')],
+        ['content/scene/opening.pal', encoder.encode('(layer :name "rings")\n')],
+        ['content/tempo.pal', encoder.encode('118\n')],
+      ]),
+    )
+
+    const project = 'project1:signal-ark'
+    const branch = 'branch1:main'
+    const releaseRecord: Release = {
+      v: 1,
+      kind: 'release',
+      project,
+      branch,
+      commit: { algorithm: 'sha1', id: 'b'.repeat(40) },
+      manifest: packed.id,
+      previous: null,
+      sequence: 0,
+      policy: ownerPolicy.id,
+      signers: [{ person, keylog: person }],
+    }
+    const releaseBytes = encodeRelease(releaseRecord)
+    const releaseId = await recordId('stmt1', releaseBytes)
+    const releaseHex = releaseId.slice('stmt1:'.length)
+    const manifestHex = packed.id.slice('sha256:'.length)
+
+    const proofJson = JSON.stringify({
+      bytes: Buffer.from(releaseBytes).toString('base64'),
+      signatures: [
+        {
+          person,
+          key: deviceKey.publicKey,
+          signature: deviceKey.sign(releaseBytes, RELEASE_NAMESPACE),
+        },
+      ],
+    })
+    const trustJson = JSON.stringify({
+      project,
+      branch,
+      policy: ownerPolicy,
+      logs: [[{ bytes: Buffer.from(firstLog.bytes).toString('base64'), signatures: firstLog.signatures }]],
+      changes: [],
+      follow: [],
+      root: null,
+      heads: [],
+    })
+
+    let tamperPackage = false
+    let failTrustPreview = false
+    let redirectPackage = false
+    const venueId = 'venue1:' + 'c'.repeat(64)
+
+    const mockNodeUrl = await startMockHttp((req, res) => {
+      if (req.url === '/api/v1/catalog') {
+        res.writeHead(200, { 'Content-Type': 'application/json' })
+        res.end(
+          JSON.stringify({
+            protocol: 'xpscapes-node@1',
+            identities: 1,
+            expressions: 0,
+            repos: [
+              {
+                name: 'signal-ark.git',
+                slug: 'signal-ark',
+                title: 'Signal Ark',
+                owner: person,
+                branch: 'main',
+                project,
+                releaseBranch: branch,
+                policyId: ownerPolicy.id,
+                branches: [
+                  { branch: 'main', project, releaseBranch: branch, policyId: ownerPolicy.id, isPrimary: true },
+                ],
+                gitUrl: '/git/signal-ark.git',
+                mirrorUrl: '/mirrors/signal-ark.git',
+                latestReleaseId: releaseId,
+                latestManifest: packed.id,
+                latest: {
+                  id: releaseId,
+                  sequence: 0,
+                  manifest: packed.id,
+                  title: 'Signal Ark',
+                  packageUrl: `/api/v1/repos/signal-ark.git/packages/${manifestHex}.scape`,
+                  proofUrl: `/api/v1/repos/signal-ark.git/proofs/${releaseHex}.proof.json`,
+                  trustUrl: `/api/v1/repos/signal-ark.git/trust/${releaseHex}.trust.json`,
+                },
+              },
+            ],
+            releases: [
+              {
+                repo: 'signal-ark.git',
+                project,
+                branch,
+                sequence: 0,
+                id: releaseId,
+                manifest: packed.id,
+                title: 'Signal Ark',
+                packageUrl: `/api/v1/repos/signal-ark.git/packages/${manifestHex}.scape`,
+                proofUrl: `/api/v1/repos/signal-ark.git/proofs/${releaseHex}.proof.json`,
+                trustUrl: `/api/v1/repos/signal-ark.git/trust/${releaseHex}.trust.json`,
+              },
+            ],
+          }),
+        )
+        return
+      }
+      if (req.url === '/api/v1/venues') {
+        res.writeHead(200, { 'Content-Type': 'application/json' })
+        res.end(JSON.stringify({ venues: [{ id: 'stmt1:' + 'd'.repeat(64), venue: venueId }] }))
+        return
+      }
+      if (req.url === `/api/v1/venues/${encodeURIComponent(venueId)}`) {
+        res.writeHead(200, { 'Content-Type': 'application/json' })
+        res.end(
+          JSON.stringify({
+            id: 'stmt1:' + 'd'.repeat(64),
+            status: 'active',
+            record: {
+              venue: venueId,
+              title: 'Featured Showcase',
+              description: 'Curated works matched to catalog slugs.',
+              items: [
+                {
+                  title: 'Signal Ark',
+                  topic: 'Ambient',
+                  note: 'Opening transmission.',
+                  release: releaseId,
+                  project,
+                  branch,
+                  manifest: packed.id,
+                },
+              ],
+            },
+          }),
+        )
+        return
+      }
+      if (req.url === `/api/v1/repos/signal-ark.git/packages/${manifestHex}.scape`) {
+        if (redirectPackage) {
+          res.writeHead(302, { Location: 'http://127.0.0.1:1/forbidden' })
+          res.end()
+          return
+        }
+        const payload = Buffer.from(packed.data)
+        if (tamperPackage && payload.byteLength > 0) {
+          payload[payload.byteLength - 1] = (payload[payload.byteLength - 1] ?? 0) ^ 0xff
+        }
+        res.writeHead(200, { 'Content-Type': 'application/octet-stream' })
+        res.end(payload)
+        return
+      }
+      if (req.url === `/api/v1/repos/signal-ark.git/proofs/${releaseHex}.proof.json`) {
+        res.writeHead(200, { 'Content-Type': 'application/json' })
+        res.end(proofJson)
+        return
+      }
+      if (req.url === `/api/v1/repos/signal-ark.git/trust/${releaseHex}.trust.json`) {
+        if (failTrustPreview) {
+          res.writeHead(500)
+          res.end('boom')
+          return
+        }
+        res.writeHead(200, { 'Content-Type': 'application/json' })
+        res.end(trustJson)
+        return
+      }
+      res.writeHead(404)
+      res.end()
+    })
+
+    const app = await bootApp()
+    await desktopPost(app, '/api/desktop/node-mode', { mode: 'custom', customUrl: mockNodeUrl })
+
+    // 1) Enhanced /api/desktop/explore matches venue items to catalog slug and exposes latest URLs
+    const exploreJson = JSON.parse((await desktopGet(app, '/api/desktop/explore')).text) as Record<string, unknown>
+    expect(exploreJson.reachable).toBe(true)
+    const repos = exploreJson.repos as Record<string, unknown>[]
+    expect(repos[0]?.slug).toBe('signal-ark')
+    const venues = exploreJson.venues as Record<string, unknown>[]
+    const venueItems = venues[0]?.items as Record<string, unknown>[]
+    expect(venueItems[0]?.slug).toBe('signal-ark')
+    expect(venueItems[0]?.playable).toBe(true)
+
+    // 2) Full verified open-scape returns verified:true + scenes + capabilities + packageBase64 + proofJson + trustJson
+    const opened = await desktopPost(app, '/api/desktop/explore/open-scape', { slug: 'signal-ark' })
+    expect(opened.status).toBe(200)
+    expect(opened.json.verified).toBe(true)
+    expect(opened.json.trustSource).toBe('node-preview')
+    expect(opened.json.title).toBe('Signal Ark')
+    expect(opened.json.slug).toBe('signal-ark')
+    expect(opened.json.manifest).toBe(packed.id)
+    expect(opened.json.releaseId).toBe(releaseId)
+    expect(opened.json.scenes).toEqual(['scene/opening'])
+    expect(opened.json.capabilities).toEqual(['layer/rings@1'])
+    expect(typeof opened.json.packageBase64).toBe('string')
+    expect(typeof opened.json.proofJson).toBe('string')
+    expect(typeof opened.json.trustJson).toBe('string')
+
+    // 3) inspectOnly: true omits packageBase64 / proofJson / trustJson
+    const inspected = await desktopPost(app, '/api/desktop/explore/open-scape', {
+      releaseId,
+      manifest: packed.id,
+      inspectOnly: true,
+    })
+    expect(inspected.status).toBe(200)
+    expect(inspected.json.verified).toBe(true)
+    expect(inspected.json.scenes).toEqual(['scene/opening'])
+    expect(inspected.json.packageBase64).toBeUndefined()
+    expect(inspected.json.proofJson).toBeUndefined()
+    expect(inspected.json.trustJson).toBeUndefined()
+
+    // 4) Tampered package bytes fail closed with verified:false and NO packageBase64
+    tamperPackage = true
+    const tampered = await desktopPost(app, '/api/desktop/explore/open-scape', { slug: 'signal-ark' })
+    expect(tampered.status).toBe(200)
+    expect(tampered.json.verified).toBe(false)
+    expect(tampered.json.trustSource).toBe('refused')
+    expect(tampered.json.packageBase64).toBeUndefined()
+    tamperPackage = false
+
+    // 5) Failed advertised trust preview fails closed with verified:false
+    failTrustPreview = true
+    const missingTrust = await desktopPost(app, '/api/desktop/explore/open-scape', { slug: 'signal-ark' })
+    expect(missingTrust.status).toBe(200)
+    expect(missingTrust.json.verified).toBe(false)
+    expect(missingTrust.json.packageBase64).toBeUndefined()
+    failTrustPreview = false
+
+    // 6) Redirect on package artifact is blocked (fail closed) and invalid nodeUrl returns 400
+    redirectPackage = true
+    const redirected = await desktopPost(app, '/api/desktop/explore/open-scape', { slug: 'signal-ark' })
+    expect(redirected.status).toBe(200)
+    expect(redirected.json.verified).toBe(false)
+    redirectPackage = false
+
+    const badNode = await desktopPost(app, '/api/desktop/explore/open-scape', {
+      nodeUrl: 'http://evil.example/ssrf',
+      slug: 'signal-ark',
+    })
+    expect(badNode.status).toBe(400)
+  })
+
+  it('starts and stops managed Studio cleanly, sets CSP frame-src for validated loopback studioUrl, and detects folder changes', async () => {
+    // Pick an available loopback port for the stub Studio server
+    const probeSrv = createServer((_req, res) => {
+      res.writeHead(200)
+      res.end('ok')
+    })
+    await new Promise<void>((r) => probeSrv.listen(0, '127.0.0.1', () => r()))
+    const freePort = (probeSrv.address() as AddressInfo).port
+    await new Promise<void>((r) => probeSrv.close(() => r()))
+
+    const studioUrl = `http://127.0.0.1:${freePort}`
+    const stubScript = join(makeHome(), 'stub-studio.mjs')
+    writeFileSync(
+      stubScript,
+      `import { createServer } from 'node:http';
+const srv = createServer((_req, res) => { res.writeHead(200, { 'Content-Type': 'text/html' }); res.end('<h1>Live Studio</h1>'); });
+srv.listen(${freePort}, '127.0.0.1');
+const stop = () => srv.close(() => process.exit(0));
+process.on('SIGTERM', stop);
+process.on('SIGINT', stop);
+`,
+      'utf8',
+    )
+
+    const app = await bootApp({
+      studioUrl,
+      probeStudio: true,
+      studioCommand: { command: process.execPath, args: [stubScript] },
+    })
+
+    // Outer Desktop CSP allows validated loopback studioUrl in frame-src while keeping frame-ancestors 'none'
+    const homeRes = await desktopGet(app, '/')
+    expect(String(homeRes.headers['content-security-policy'])).toContain(`frame-src 'self' ${studioUrl}`)
+    expect(String(homeRes.headers['content-security-policy'])).toContain("frame-ancestors 'none'")
+
+    // Start managed Studio
+    const started = await desktopPost(app, '/api/desktop/studio/start', {})
+    expect(started.status).toBe(200)
+    const serverStatus = started.json.studioServer as Record<string, unknown>
+    expect(serverStatus.running).toBe(true)
+    expect(serverStatus.managed).toBe(true)
+    expect(serverStatus.folderMismatch).toBe(false)
+
+    // Switch active folder -> detects folderMismatch until restarted
+    const secondScape = join(makeHome(), 'second-scape')
+    mkdirSync(join(secondScape, 'content'), { recursive: true })
+    writeFileSync(join(secondScape, 'scape.pal'), '(scape "Second Scape" :language 2)\n', 'utf8')
+    const opened = await desktopPost(app, '/api/desktop/studio/open', { path: secondScape })
+    expect(opened.status).toBe(200)
+    expect((opened.json.studioServer as Record<string, unknown>).folderMismatch).toBe(true)
+
+    // Restart managed Studio on the new folder
+    const restarted = await desktopPost(app, '/api/desktop/studio/start', { restart: true })
+    expect(restarted.status).toBe(200)
+    expect((restarted.json.studioServer as Record<string, unknown>).running).toBe(true)
+    expect((restarted.json.studioServer as Record<string, unknown>).folderMismatch).toBe(false)
+
+    // Stop managed Studio and verify port is released
+    const stopped = await desktopPost(app, '/api/desktop/studio/stop', {})
+    expect(stopped.status).toBe(200)
+    expect((stopped.json.studioServer as Record<string, unknown>).running).toBe(false)
+    expect((stopped.json.studioServer as Record<string, unknown>).managed).toBe(false)
+    await expect(fetch(studioUrl)).rejects.toThrow()
+  })
+
+  it('validates Local Node engine selection (typescript | rust), rejects missing Rust binary, and runs Rust engine lifecycle cleanly', async () => {
+    const appNoRust = await bootApp({ rustBinaryPath: null })
+
+    // Invalid engine rejected with 400
+    const badEngine = await desktopPost(appNoRust, '/api/desktop/local-node/start', { engine: 'wasm' })
+    expect(badEngine.status).toBe(400)
+
+    // Missing Rust binary rejected cleanly with 400
+    const missingRust = await desktopPost(appNoRust, '/api/desktop/local-node/start', { engine: 'rust', port: 0 })
+    expect(missingRust.status).toBe(400)
+
+    // Fake Rust node binary supporting `node start --host 127.0.0.1 --port 0 --data <dir>`
+    const binDir = makeHome()
+    const fakeRustNode = join(binDir, 'xpscapes-rs')
+    writeFileSync(
+      fakeRustNode,
+      `#!${process.execPath}
+import { createServer } from 'node:http';
+const args = process.argv.slice(2);
+if (args[0] !== 'node' || args[1] !== 'start') process.exit(2);
+const portIdx = args.indexOf('--port');
+const port = portIdx >= 0 ? Number(args[portIdx + 1]) : 0;
+const srv = createServer((req, res) => {
+  res.writeHead(200, { 'Content-Type': 'application/json' });
+  if (req.url === '/api/v1/health') {
+    res.end(JSON.stringify({ ok: true, protocol: 'xpscapes-node@1', engine: 'rust', nodeKey: 'nodekey1:' + 'e'.repeat(64) }));
+  } else if (req.url === '/api/v1/info') {
+    res.end(JSON.stringify({ protocol: 'xpscapes-node@1', engine: 'xpscapes-node-rs', uptimeSeconds: 4, nodeKey: 'nodekey1:' + 'e'.repeat(64) }));
+  } else if (req.url === '/api/v1/catalog') {
+    res.end(JSON.stringify({ protocol: 'xpscapes-node@1', repos: [], counts: { repos: 2, identities: 1, venues: 1, vaultObjects: 3 } }));
+  } else if (req.url === '/api/v1/venues') {
+    res.end(JSON.stringify({ venues: [] }));
+  } else {
+    res.end('{}');
+  }
+});
+srv.listen(port, '127.0.0.1', () => {
+  const bound = srv.address();
+  process.stdout.write('xpscapes-node-rs listening on http://127.0.0.1:' + bound.port + '\\n');
+});
+const stop = () => srv.close(() => process.exit(0));
+process.on('SIGTERM', stop);
+process.on('SIGINT', stop);
+`,
+      'utf8',
+    )
+    chmodSync(fakeRustNode, 0o755)
+
+    const appWithRust = await bootApp({ rustBinaryPath: fakeRustNode })
+    const startedRust = await desktopPost(appWithRust, '/api/desktop/local-node/start', { engine: 'rust', port: 0 })
+    expect(startedRust.status).toBe(200)
+    const ln = startedRust.json.localNode as Record<string, unknown>
+    expect(ln.running).toBe(true)
+    expect(ln.engine).toBe('rust')
+    expect(String(ln.url)).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/)
+    expect((ln.counts as Record<string, unknown>).repos).toBe(2)
+    expect((ln.counts as Record<string, unknown>).vaultObjects).toBe(3)
+
+    const rustUrl = String(ln.url)
+    const stoppedRust = await desktopPost(appWithRust, '/api/desktop/local-node/stop', {})
+    expect(stoppedRust.status).toBe(200)
+    expect((stoppedRust.json.localNode as Record<string, unknown>).running).toBe(false)
+    expect((stoppedRust.json.localNode as Record<string, unknown>).engine).toBeNull()
+    await expect(fetch(`${rustUrl}/api/v1/health`)).rejects.toThrow()
   })
 })
 

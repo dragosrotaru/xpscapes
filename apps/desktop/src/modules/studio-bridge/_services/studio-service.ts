@@ -1,3 +1,4 @@
+import { spawn, type ChildProcess } from 'node:child_process'
 import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { pack } from '@xpscapes/scape-core/package'
@@ -11,6 +12,9 @@ import { summarizeScapeFolder, type ScapeFolderSummary } from '../_domain/scape-
 export type StudioServerStatus = {
   readonly url: string
   readonly running: boolean
+  readonly managed: boolean
+  readonly managedFolder: string | null
+  readonly folderMismatch: boolean
   readonly outputUrl: string
   readonly remoteUrl: string
 }
@@ -35,12 +39,16 @@ export type PackedActiveScape = {
 const DEFAULT_STUDIO_URL = 'http://127.0.0.1:5175'
 const MAX_SCAPE_PAL_BYTES = 64 * 1024
 const MAX_BASE64_PACKAGE_BYTES = 32 * 1024 * 1024
+const STUDIO_START_TIMEOUT_MS = 15_000
+const STUDIO_POLL_INTERVAL_MS = 150
+const STUDIO_STOP_GRACE_MS = 3_000
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]', '::1'])
 const UTF8_DECODER = new TextDecoder('utf-8', { fatal: true })
 
 /**
- * Validates `studioUrl` (`XPS_STUDIO_URL`) so UI `.href` links can never receive `javascript:` or remote origins.
- * Permits only loopback `http:` / `https:` URLs with no credentials, query string, or fragment.
+ * Validates `studioUrl` (`XPS_STUDIO_URL`) so UI `.href` links and CSP `frame-src` can never receive
+ * `javascript:` or remote origins. Permits only loopback `http:` / `https:` URLs with no credentials,
+ * query string, or fragment.
  */
 export function normalizeStudioUrl(raw: string): string {
   const trimmed = raw.trim()
@@ -128,7 +136,12 @@ async function probeLocalUrl(url: string, timeoutMs = 250): Promise<boolean> {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), timeoutMs)
   try {
-    const res = await fetch(url, { method: 'HEAD', redirect: 'error', signal: controller.signal })
+    const res = await fetch(url, { method: 'GET', redirect: 'error', signal: controller.signal })
+    try {
+      await res.body?.cancel()
+    } catch {
+      // Ignore cancel errors
+    }
     return res.status >= 200 && res.status < 500
   } catch {
     return false
@@ -137,27 +150,85 @@ async function probeLocalUrl(url: string, timeoutMs = 250): Promise<boolean> {
   }
 }
 
+function sleep(ms: number): Promise<void> {
+  return new Promise((r) => setTimeout(r, ms))
+}
+
+async function terminateChild(proc: ChildProcess): Promise<void> {
+  if (proc.exitCode !== null || proc.signalCode !== null) return
+  const exited = new Promise<void>((resolveExit) => {
+    proc.once('exit', () => resolveExit())
+  })
+  try {
+    proc.kill('SIGTERM')
+  } catch {
+    return
+  }
+  const timer = setTimeout(() => {
+    if (proc.exitCode === null && proc.signalCode === null) {
+      try {
+        proc.kill('SIGKILL')
+      } catch {
+        // Ignore already-dead process
+      }
+    }
+  }, STUDIO_STOP_GRACE_MS)
+  try {
+    await exited
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+export type StudioLaunchCommand = {
+  readonly command: string
+  readonly args: readonly string[]
+  readonly cwd?: string
+}
+
 export type StudioServiceOptions = {
   readonly configStore: DesktopConfigStore
   readonly repoRoot: string
   readonly studioUrl?: string
   readonly probeStudio?: boolean
+  /** Optional override for automated tests to launch a lightweight local stub server. */
+  readonly studioCommand?: StudioLaunchCommand
 }
 
 export class StudioService {
   private readonly configStore: DesktopConfigStore
+  private readonly repoRoot: string
   private readonly defaultStarterPath: string | null
   private readonly studioUrl: string
   private readonly probeStudio: boolean
   private readonly viewerDistPath: string
+  private readonly studioCommand?: StudioLaunchCommand
+  private managedProc: ChildProcess | null = null
+  private managedFolder: string | null = null
+  private pending: Promise<void> = Promise.resolve()
 
   constructor(options: StudioServiceOptions) {
     this.configStore = options.configStore
-    const starterCandidate = resolve(options.repoRoot, 'examples', 'first-light')
+    this.repoRoot = resolve(options.repoRoot)
+    const starterCandidate = resolve(this.repoRoot, 'examples', 'first-light')
     this.defaultStarterPath = existsSync(join(starterCandidate, 'scape.pal')) ? starterCandidate : null
     this.studioUrl = normalizeStudioUrl(options.studioUrl ?? process.env.XPS_STUDIO_URL ?? DEFAULT_STUDIO_URL)
     this.probeStudio = options.probeStudio ?? true
-    this.viewerDistPath = resolve(options.repoRoot, 'apps', 'player', 'dist', 'viewer.html')
+    this.viewerDistPath = resolve(this.repoRoot, 'apps', 'player', 'dist', 'viewer.html')
+    this.studioCommand = options.studioCommand
+  }
+
+  private enqueue<T>(fn: () => Promise<T>): Promise<T> {
+    const next = this.pending.then(fn, fn)
+    this.pending = next.then(
+      () => undefined,
+      () => undefined,
+    )
+    return next
+  }
+
+  getStudioOrigin(): string {
+    return this.studioUrl
   }
 
   getDefaultStarterPath(): string | null {
@@ -172,7 +243,149 @@ export class StudioService {
     return this.defaultStarterPath
   }
 
-  async getState(): Promise<StudioState> {
+  private resolveLaunchCommand(): { command: string; args: string[]; cwd: string } {
+    const parsed = new URL(this.studioUrl)
+    const host = parsed.hostname === '::1' || parsed.hostname === '[::1]' ? '127.0.0.1' : parsed.hostname
+    const port = parsed.port || (parsed.protocol === 'https:' ? '443' : '80')
+
+    if (this.studioCommand) {
+      return {
+        command: this.studioCommand.command,
+        args: [...this.studioCommand.args],
+        cwd: this.studioCommand.cwd ?? this.repoRoot,
+      }
+    }
+
+    const playerDir = resolve(this.repoRoot, 'apps', 'player')
+    const viteJsCandidates = [
+      join(playerDir, 'node_modules', 'vite', 'bin', 'vite.js'),
+      join(this.repoRoot, 'node_modules', 'vite', 'bin', 'vite.js'),
+    ]
+    for (const candidate of viteJsCandidates) {
+      if (existsSync(candidate)) {
+        return {
+          command: process.execPath,
+          args: [candidate, '--host', host, '--port', port, '--strictPort'],
+          cwd: playerDir,
+        }
+      }
+    }
+
+    const viteBinCandidates = [
+      join(playerDir, 'node_modules', '.bin', 'vite'),
+      join(this.repoRoot, 'node_modules', '.bin', 'vite'),
+    ]
+    for (const candidate of viteBinCandidates) {
+      if (existsSync(candidate)) {
+        return {
+          command: candidate,
+          args: ['--host', host, '--port', port, '--strictPort'],
+          cwd: playerDir,
+        }
+      }
+    }
+
+    throw new DesktopHttpError(
+      400,
+      'Live Studio Vite server was not found in apps/player. Run pnpm install in the repository root first.',
+    )
+  }
+
+  async startStudio(options: { readonly restart?: boolean } = {}): Promise<StudioState> {
+    return this.enqueue(async () => {
+      if (options.restart && this.managedProc) {
+        const prev = this.managedProc
+        this.managedProc = null
+        this.managedFolder = null
+        await terminateChild(prev)
+      }
+
+      // Attach cleanly if Studio is already responding on the configured loopback URL.
+      if (await probeLocalUrl(this.studioUrl, 350)) {
+        return this.buildState(true)
+      }
+
+      // Clean up any dead handle before spawning.
+      if (this.managedProc) {
+        const stale = this.managedProc
+        this.managedProc = null
+        this.managedFolder = null
+        await terminateChild(stale)
+      }
+
+      const launch = this.resolveLaunchCommand()
+      const activeFolderPath = this.resolveActiveScapePath()
+      const env: NodeJS.ProcessEnv = { ...process.env }
+      if (activeFolderPath) {
+        env.XPSCAPES_SCAPE = activeFolderPath
+      }
+
+      const child = spawn(launch.command, launch.args, {
+        cwd: launch.cwd,
+        env,
+        shell: false,
+        stdio: ['ignore', 'pipe', 'pipe'],
+      })
+
+      let stderrTail = ''
+      child.stderr?.on('data', (chunk: Buffer) => {
+        stderrTail = (stderrTail + chunk.toString('utf8')).slice(-1000)
+      })
+      child.stdout?.resume()
+
+      let earlyExitError: string | null = null
+      child.once('error', (err) => {
+        earlyExitError = err.message
+      })
+      child.once('exit', (code, signal) => {
+        if (this.managedProc === child) {
+          this.managedProc = null
+          this.managedFolder = null
+        }
+        if (earlyExitError === null) {
+          earlyExitError = `Studio process exited before becoming ready (code=${code ?? 'null'}, signal=${signal ?? 'null'}).`
+        }
+      })
+
+      const deadline = Date.now() + STUDIO_START_TIMEOUT_MS
+      let ready = false
+      while (Date.now() < deadline) {
+        if (earlyExitError !== null) break
+        if (await probeLocalUrl(this.studioUrl, 300)) {
+          ready = true
+          break
+        }
+        await sleep(STUDIO_POLL_INTERVAL_MS)
+      }
+
+      if (!ready) {
+        await terminateChild(child)
+        const detail = stderrTail.trim() ? ` ${stderrTail.trim().split('\n').at(-1)}` : ''
+        throw new DesktopHttpError(
+          502,
+          `${earlyExitError ?? `Studio server did not respond on ${this.studioUrl} within 15s.`}${detail}`,
+        )
+      }
+
+      this.managedProc = child
+      this.managedFolder = activeFolderPath
+      return this.buildState(true)
+    })
+  }
+
+  async stopStudio(): Promise<StudioState> {
+    return this.enqueue(async () => {
+      const current = this.managedProc
+      this.managedProc = null
+      this.managedFolder = null
+      if (current) {
+        await terminateChild(current)
+      }
+      return this.getState()
+    })
+  }
+
+  private buildState(studioRunning: boolean): StudioState {
     const config = this.configStore.get()
     const seen = new Set<string>()
     const candidatePaths: string[] = []
@@ -195,7 +408,10 @@ export class StudioService {
     const activeFolder =
       (activePath ? folders.find((f) => f.path === activePath) : undefined) ?? folders.find((f) => f.valid) ?? null
 
-    const studioRunning = this.probeStudio ? await probeLocalUrl(this.studioUrl, 250) : false
+    const managed =
+      this.managedProc !== null && this.managedProc.exitCode === null && this.managedProc.signalCode === null
+    const managedFolder = managed ? this.managedFolder : null
+    const folderMismatch = Boolean(managed && managedFolder && activeFolder && managedFolder !== activeFolder.path)
 
     return {
       activeFolder,
@@ -203,12 +419,22 @@ export class StudioService {
       studioServer: {
         url: this.studioUrl,
         running: studioRunning,
+        managed,
+        managedFolder,
+        folderMismatch,
         outputUrl: `${this.studioUrl}/output.html`,
         remoteUrl: `${this.studioUrl}/remote.html`,
       },
       viewerUrl: '/vault-api/viewer.html',
       viewerAvailable: existsSync(this.viewerDistPath),
     }
+  }
+
+  async getState(): Promise<StudioState> {
+    const managedAlive =
+      this.managedProc !== null && this.managedProc.exitCode === null && this.managedProc.signalCode === null
+    const studioRunning = managedAlive || this.probeStudio ? await probeLocalUrl(this.studioUrl, 250) : false
+    return this.buildState(studioRunning)
   }
 
   async openFolder(rawPath: string): Promise<StudioState> {

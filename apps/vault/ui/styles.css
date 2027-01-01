@@ -1737,3 +1737,42 @@ textarea:focus-visible {
     flex-direction: column;
   }
 }
+
+/* Seamless native embedding inside @xpscapes/desktop Space 3 */
+body.desktop-embedded {
+  background: #0c0c10;
+  padding-left: 0;
+}
+
+body.desktop-embedded::before,
+body.desktop-embedded .topbar {
+  display: none;
+}
+
+body.desktop-embedded .tabs {
+  position: sticky;
+  top: 0;
+  left: auto;
+  bottom: auto;
+  width: 100%;
+  flex-direction: row;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  gap: 6px;
+  padding: 12px 32px;
+  background: rgba(12, 12, 16, 0.94);
+  backdrop-filter: blur(12px);
+  border-bottom: 1px solid var(--hairline);
+  z-index: 25;
+}
+
+body.desktop-embedded .tab {
+  width: auto;
+  flex: 0 0 auto;
+  padding: 7px 14px;
+  border-radius: 999px;
+}
+
+body.desktop-embedded .onboarding-wrap {
+  padding-top: 20px;
+}

@@ -1,4 +1,5 @@
 const csrf = document.querySelector('meta[name="xp-csrf"]')?.getAttribute('content') ?? ''
+const BASE = document.querySelector('meta[name="xp-base"]')?.getAttribute('content') ?? ''
 let vaultSessionToken = ''
 const DEFAULT_OFFICIAL_NODE_URL = 'https://ulysses.xpscapes.net'
 let defaultNodeUrl = DEFAULT_OFFICIAL_NODE_URL
@@ -79,7 +80,7 @@ async function api(path, options = {}) {
       headers['X-XP-Vault-Session'] = vaultSessionToken
     }
   }
-  const res = await fetch(path, { ...options, method, headers })
+  const res = await fetch(`${BASE}${path}`, { ...options, method, headers })
   const data = await res.json().catch(() => ({}))
   if (!res.ok) {
     const error = new Error(data.error ?? `Request failed (${res.status})`)
@@ -218,7 +219,7 @@ function createOfflinePlayerFrame() {
   // Keep the offline viewer in an opaque sandboxed origin so a playing Scape cannot touch Vault DOM or /api/*.
   frame.setAttribute('sandbox', 'allow-scripts')
   frame.setAttribute('allow', 'fullscreen')
-  frame.setAttribute('src', '/viewer.html')
+  frame.setAttribute('src', `${BASE}/viewer.html`)
   return frame
 }
 
@@ -243,7 +244,7 @@ async function ensurePlayViewer(forceReload = false, handoffSelection = null) {
   let handoffPromise = null
   let unavailableError = null
   try {
-    const res = await fetch('/viewer.html', { method: 'HEAD' })
+    const res = await fetch(`${BASE}/viewer.html`, { method: 'HEAD' })
     if (checkId !== playViewerCheckId) return { cancelled: true }
     if (!res.ok) {
       playViewerMounted = false
@@ -3808,6 +3809,11 @@ document.getElementById('recovery-finish-form')?.addEventListener('submit', asyn
     showToast(err.message)
   }
 })
+
+if (BASE) {
+  const openTabLink = document.getElementById('play-open-tab-link')
+  if (openTabLink) openTabLink.setAttribute('href', `${BASE}/viewer.html`)
+}
 
 renderOnboarding()
 

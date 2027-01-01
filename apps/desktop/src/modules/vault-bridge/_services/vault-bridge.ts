@@ -40,6 +40,39 @@ const VAULT_API_PATH_RE = /^\/api\/[a-z0-9/_-]+$/i
 const UNSAFE_PATH_RE = /(?:\/\/|\\|\p{Cc}|%(?:2e|2f|5c|00))/iu
 
 /**
+ * Strictly validates a stripped `/embedded-vault/*` path against prefix smuggling, traversal,
+ * backslashes, control characters, and encoded dot/slash segments before routing.
+ */
+export function assertSafeEmbeddedVaultPath(strippedPath: string): string {
+  if (!strippedPath.startsWith('/') || UNSAFE_PATH_RE.test(strippedPath)) {
+    throw new DesktopHttpError(400, 'Invalid embedded Vault path.')
+  }
+  const segments = strippedPath.split('/')
+  if (segments.some((seg) => seg === '.' || seg === '..')) {
+    throw new DesktopHttpError(400, 'Invalid embedded Vault path.')
+  }
+  return strippedPath
+}
+
+/**
+ * Transforms `apps/vault/ui/index.html` read directly from disk for mounting under `/embedded-vault/`.
+ * Injects Desktop's session CSRF token (NEVER Vault's internal token), `<meta name="xp-base">`,
+ * rewritten `/embedded-vault/*` asset URLs, and `<body class="desktop-embedded">`.
+ */
+export function renderEmbeddedVaultHtml(rawIndexHtml: string, desktopCsrfToken: string): string {
+  return rawIndexHtml
+    .replace(
+      '<meta name="xp-csrf" content="__XP_CSRF_TOKEN__" />',
+      `<meta name="xp-csrf" content="${desktopCsrfToken}" />\n    <meta name="xp-base" content="/embedded-vault" />`,
+    )
+    .replace('href="/styles.css"', 'href="/embedded-vault/styles.css"')
+    .replace('src="/qr.js"', 'src="/embedded-vault/qr.js"')
+    .replace('src="/app.js"', 'src="/embedded-vault/app.js"')
+    .replace('href="/viewer.html"', 'href="/embedded-vault/viewer.html"')
+    .replace('<body>', '<body class="desktop-embedded">')
+}
+
+/**
  * Strictly validates a stripped `/vault-api/*` path before forwarding to the embedded Vault daemon.
  * - Rejects `//` prefix smuggling, backslashes, control chars, dot-segments, and encoded traversal with 400.
  * - Only permits `/viewer.html` or `/api/[a-z0-9/_-]+` so Vault's HTML/JS (which contains Vault's internal CSRF token)

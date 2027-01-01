@@ -1,7 +1,14 @@
 const csrf = document.querySelector('meta[name="xp-csrf"]')?.getAttribute('content') ?? ''
 
+const HANDOFF_TIMEOUT_MS = 30000
+
 let toastTimer = null
 let latestStatus = null
+let latestExplore = null
+let selectedLocalNodeEngine = 'typescript'
+let activeExploreTarget = null
+let activePlayerHandoff = null
+let studioFrameLoadedUrl = null
 
 function $(id) {
   return document.getElementById(id)
@@ -17,6 +24,31 @@ function showToast(message) {
     el.classList.add('hidden')
     toastTimer = null
   }, 4000)
+}
+
+function formatBytes(bytes) {
+  const n = Number(bytes) || 0
+  if (n < 1024) return `${n} B`
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`
+  return `${(n / (1024 * 1024)).toFixed(1)} MB`
+}
+
+function base64ToUint8Array(base64) {
+  const binary = atob(base64)
+  const bytes = new Uint8Array(binary.length)
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i)
+  }
+  return bytes
+}
+
+function safeFileName(slug, title) {
+  const raw = String(slug || title || 'scape')
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, '-')
+    .replace(/^[-_]+|[-_]+$/g, '')
+    .slice(0, 64)
+  return `${raw || 'scape'}.scape`
 }
 
 async function requestJson(path, options = {}) {
@@ -39,17 +71,6 @@ async function requestJson(path, options = {}) {
   return data
 }
 
-function setSpace(spaceName) {
-  document.querySelectorAll('.nav-item').forEach((btn) => {
-    const active = btn.dataset.space === spaceName
-    btn.classList.toggle('active', active)
-    btn.setAttribute('aria-selected', String(active))
-  })
-  document.querySelectorAll('.space').forEach((panel) => {
-    panel.classList.toggle('active', panel.id === `space-${spaceName}`)
-  })
-}
-
 function clearChildren(el) {
   while (el.firstChild) el.removeChild(el.firstChild)
 }
@@ -61,9 +82,441 @@ function createEl(tag, className, text) {
   return el
 }
 
+function setSpace(spaceName) {
+  document.querySelectorAll('.nav-item').forEach((btn) => {
+    const active = btn.dataset.space === spaceName
+    btn.classList.toggle('active', active)
+    btn.setAttribute('aria-selected', String(active))
+  })
+  document.querySelectorAll('.space').forEach((panel) => {
+    panel.classList.toggle('active', panel.id === `space-${spaceName}`)
+  })
+}
+
+/* ── Space 1: In-App Verified Player (MessagePort Handoff) & Inspector ── */
+
+function setExploreMode(mode) {
+  $('explore-browse-view')?.classList.toggle('hidden', mode !== 'browse')
+  $('explore-player-stage')?.classList.toggle('hidden', mode !== 'play')
+  $('explore-inspector-panel')?.classList.toggle('hidden', mode !== 'inspect')
+}
+
+function cancelPlayerHandoff(reason) {
+  const current = activePlayerHandoff
+  if (!current) return
+  activePlayerHandoff = null
+  if (current.timer) {
+    clearTimeout(current.timer)
+    current.timer = null
+  }
+  if (current.port) {
+    try {
+      current.port.close()
+    } catch {
+      // Ignore already-closed port
+    }
+    current.port = null
+  }
+  if (!current.settled) {
+    current.settled = true
+    if (reason) current.reject(new Error(reason))
+    else current.resolve({ cancelled: true })
+  }
+}
+
+function closeExplorePlayer() {
+  cancelPlayerHandoff()
+  const mount = $('explore-player-mount')
+  if (mount) clearChildren(mount)
+  setExploreMode('browse')
+}
+
+window.addEventListener('message', (event) => {
+  if (event.origin !== 'null' || event.data?.type !== 'xpscapes:ready') return
+  const port = event.ports?.[0]
+  if (!port) return
+
+  const handoff = activePlayerHandoff
+  const frame = handoff?.frame
+  if (!frame || event.source !== frame.contentWindow || handoff.settled || handoff.port) {
+    try {
+      port.close()
+    } catch {
+      // Ignore
+    }
+    return
+  }
+
+  handoff.port = port
+  port.addEventListener(
+    'message',
+    (msgEvent) => {
+      if (activePlayerHandoff !== handoff || handoff.settled) return
+      const msg = msgEvent.data
+      if (msg?.type === 'xpscapes:opened' || msg?.type === 'xpscapes:error') {
+        handoff.settled = true
+        if (handoff.timer) {
+          clearTimeout(handoff.timer)
+          handoff.timer = null
+        }
+        try {
+          port.close()
+        } catch {
+          // Ignore
+        }
+        handoff.port = null
+        activePlayerHandoff = null
+        if (msg.type === 'xpscapes:opened') {
+          handoff.resolve({ opened: true })
+        } else {
+          handoff.reject(
+            new Error(
+              typeof msg.message === 'string' && msg.message
+                ? msg.message
+                : 'The isolated viewer could not open this Scape.',
+            ),
+          )
+        }
+      }
+    },
+    { once: true },
+  )
+  port.start()
+  try {
+    port.postMessage({ type: 'xpscapes:open', ...handoff.selection })
+  } catch {
+    cancelPlayerHandoff('Could not hand off this Scape to the isolated viewer.')
+  }
+})
+
+async function mountSandboxedViewer(selection) {
+  const mount = $('explore-player-mount')
+  const notice = $('explore-player-notice')
+  if (!mount) throw new Error('Stage container is unavailable.')
+
+  cancelPlayerHandoff()
+  clearChildren(mount)
+  if (notice) {
+    notice.textContent = ''
+    notice.classList.add('hidden')
+    notice.classList.remove('is-warn')
+  }
+
+  const headRes = await fetch('/vault-api/viewer.html', { method: 'HEAD' })
+  if (!headRes.ok) {
+    const msg =
+      headRes.status === 404
+        ? 'Offline viewer bundle is not built yet. Run pnpm --dir apps/player viewer to enable playback.'
+        : `Offline viewer failed to load (HTTP ${headRes.status}).`
+    if (notice) {
+      notice.textContent = msg
+      notice.classList.remove('hidden')
+      notice.classList.add('is-warn')
+    }
+    throw new Error(msg)
+  }
+
+  const frame = document.createElement('iframe')
+  frame.id = 'explore-player-frame'
+  frame.className = 'workspace-iframe'
+  frame.title = 'Verified XP Scapes Player'
+  frame.setAttribute('sandbox', 'allow-scripts')
+  frame.setAttribute('allow', 'fullscreen')
+  frame.setAttribute('src', '/vault-api/viewer.html')
+
+  const handoffPromise = new Promise((resolve, reject) => {
+    const handoff = {
+      frame,
+      selection,
+      port: null,
+      timer: null,
+      settled: false,
+      resolve,
+      reject,
+    }
+    handoff.timer = setTimeout(() => {
+      if (activePlayerHandoff !== handoff || handoff.settled) return
+      cancelPlayerHandoff('Timed out waiting for the isolated viewer to open this Scape.')
+    }, HANDOFF_TIMEOUT_MS)
+    activePlayerHandoff = handoff
+  })
+
+  mount.appendChild(frame)
+  await handoffPromise
+}
+
+function setPlayerBadge(state, text) {
+  const dot = $('explore-player-dot')
+  const label = $('explore-player-status')
+  if (dot) {
+    dot.classList.toggle('is-live', state === 'verified')
+    dot.classList.toggle('is-warn', state === 'refused')
+  }
+  if (label) label.textContent = text
+}
+
+async function playExploreTarget(target) {
+  activeExploreTarget = target
+  setSpace('explore')
+  setExploreMode('play')
+
+  const titleEl = $('explore-player-title')
+  const inspectBtn = $('explore-player-inspect-btn')
+  const notice = $('explore-player-notice')
+  if (titleEl) titleEl.textContent = target.title || target.slug || 'Scape'
+  if (inspectBtn) inspectBtn.classList.toggle('hidden', !target.slug && !target.releaseId && !target.manifest)
+  if (notice) {
+    notice.textContent = ''
+    notice.classList.add('hidden')
+    notice.classList.remove('is-warn')
+  }
+  setPlayerBadge('pending', 'Verifying cryptographic proof…')
+
+  try {
+    const body = {
+      ...(latestExplore?.activeNodeUrl ? { nodeUrl: latestExplore.activeNodeUrl } : {}),
+      ...(target.slug ? { slug: target.slug } : {}),
+      ...(target.releaseId ? { releaseId: target.releaseId } : {}),
+      ...(target.manifest ? { manifest: target.manifest } : {}),
+    }
+    const opened = await requestJson('/api/desktop/explore/open-scape', {
+      method: 'POST',
+      body,
+    })
+
+    if (titleEl) titleEl.textContent = opened.title || target.title || 'Scape'
+
+    if (!opened.verified || !opened.packageBase64) {
+      setPlayerBadge('refused', 'Tampered — refused')
+      const mount = $('explore-player-mount')
+      if (mount) clearChildren(mount)
+      if (notice) {
+        notice.textContent = opened.error || 'Signature or manifest verification failed. Refusing to open.'
+        notice.classList.remove('hidden')
+        notice.classList.add('is-warn')
+      }
+      showToast('Verification failed — refused to play.')
+      return
+    }
+
+    const scapeBytes = base64ToUint8Array(opened.packageBase64)
+    const file = new File([scapeBytes], safeFileName(opened.slug, opened.title), {
+      type: 'application/octet-stream',
+    })
+    const selection = {
+      file,
+      ...(opened.manifest ? { pin: opened.manifest } : {}),
+      ...(opened.proofJson ? { proof: new File([opened.proofJson], 'proof.json', { type: 'application/json' }) } : {}),
+      ...(opened.trustJson ? { trust: new File([opened.trustJson], 'trust.json', { type: 'application/json' }) } : {}),
+    }
+
+    setPlayerBadge('pending', 'Opening isolated viewer…')
+    await mountSandboxedViewer(selection)
+    setPlayerBadge(
+      'verified',
+      opened.trustSource === 'local-checkpoint' ? 'Verified with your trust file' : 'Signed & verified',
+    )
+  } catch (error) {
+    setPlayerBadge('refused', 'Could not open')
+    if (notice) {
+      notice.textContent = error instanceof Error ? error.message : 'Could not verify and play this Scape.'
+      notice.classList.remove('hidden')
+      notice.classList.add('is-warn')
+    }
+  }
+}
+
+async function playLocalScapeFile(file) {
+  activeExploreTarget = null
+  setSpace('explore')
+  setExploreMode('play')
+
+  const titleEl = $('explore-player-title')
+  const inspectBtn = $('explore-player-inspect-btn')
+  const notice = $('explore-player-notice')
+  if (titleEl) titleEl.textContent = file.name
+  if (inspectBtn) inspectBtn.classList.add('hidden')
+  if (notice) {
+    notice.textContent = ''
+    notice.classList.add('hidden')
+    notice.classList.remove('is-warn')
+  }
+  setPlayerBadge('pending', 'Opening local .scape…')
+
+  try {
+    await mountSandboxedViewer({ file })
+    setPlayerBadge('verified', 'Local .scape verified & playing')
+  } catch (error) {
+    setPlayerBadge('refused', 'Could not open')
+    if (notice) {
+      notice.textContent = error instanceof Error ? error.message : 'Could not open local .scape file.'
+      notice.classList.remove('hidden')
+      notice.classList.add('is-warn')
+    }
+  }
+}
+
+async function inspectExploreTarget(target) {
+  activeExploreTarget = target
+  setSpace('explore')
+  setExploreMode('inspect')
+
+  $('inspector-title').textContent = target.title || target.slug || 'Inspecting Scape…'
+  $('inspector-subtitle').textContent = 'Verifying release proof and reading manifest…'
+  $('inspector-error').classList.add('hidden')
+  $('inspector-verified-dot').classList.remove('is-live', 'is-warn')
+  $('inspector-verified-label').textContent = 'Checking'
+  $('inspector-play-btn').disabled = true
+
+  try {
+    const body = {
+      ...(latestExplore?.activeNodeUrl ? { nodeUrl: latestExplore.activeNodeUrl } : {}),
+      ...(target.slug ? { slug: target.slug } : {}),
+      ...(target.releaseId ? { releaseId: target.releaseId } : {}),
+      ...(target.manifest ? { manifest: target.manifest } : {}),
+      inspectOnly: true,
+    }
+    const info = await requestJson('/api/desktop/explore/open-scape', {
+      method: 'POST',
+      body,
+    })
+
+    $('inspector-title').textContent = info.title || target.title || 'Scape'
+    $('inspector-subtitle').textContent = info.verified
+      ? 'Cryptographic signature, key log, and manifest SHA-256 verified.'
+      : 'Verification failed — this release was refused.'
+    $('inspector-trust-source').textContent = info.verified
+      ? info.trustSource === 'local-checkpoint'
+        ? 'Verified with your saved Vault trust file'
+        : 'Verified against node release proof & trust preview'
+      : 'Refused (fail-closed)'
+
+    $('inspector-verified-dot').classList.toggle('is-live', Boolean(info.verified))
+    $('inspector-verified-dot').classList.toggle('is-warn', !info.verified)
+    $('inspector-verified-label').textContent = info.verified ? 'Signed & verified' : 'Tampered — refused'
+    $('inspector-play-btn').disabled = !info.verified
+
+    if (!info.verified && info.error) {
+      $('inspector-error').textContent = info.error
+      $('inspector-error').classList.remove('hidden')
+    }
+
+    $('inspector-slug').textContent = info.slug || '—'
+    $('inspector-branch').textContent =
+      info.branch && info.sequence !== null ? `${info.branch} · release #${info.sequence}` : (info.branch ?? '—')
+    $('inspector-manifest').textContent = info.manifest || '—'
+    $('inspector-release-id').textContent = info.releaseId || '—'
+    $('inspector-files').textContent = String(info.fileCount ?? 0)
+    $('inspector-size').textContent = formatBytes(info.packageBytes ?? 0)
+
+    const scenes = Array.isArray(info.scenes) ? info.scenes : []
+    $('inspector-scenes-count').textContent = String(scenes.length)
+    const scenesList = $('inspector-scenes-list')
+    clearChildren(scenesList)
+    if (!scenes.length) {
+      scenesList.appendChild(createEl('div', 'empty-inline', 'No scene entries declared.'))
+    } else {
+      for (const scene of scenes) {
+        scenesList.appendChild(createEl('span', 'badge mono', scene))
+      }
+    }
+
+    const caps = Array.isArray(info.capabilities) ? info.capabilities : []
+    $('inspector-caps-count').textContent = String(caps.length)
+    const capsList = $('inspector-caps-list')
+    clearChildren(capsList)
+    if (!caps.length) {
+      capsList.appendChild(createEl('div', 'empty-inline', 'No explicit :used capabilities declared.'))
+    } else {
+      for (const cap of caps) {
+        capsList.appendChild(createEl('span', 'badge mono', cap))
+      }
+    }
+  } catch (error) {
+    $('inspector-verified-dot').classList.add('is-warn')
+    $('inspector-verified-label').textContent = 'Unavailable'
+    $('inspector-error').textContent = error instanceof Error ? error.message : 'Could not inspect this Scape.'
+    $('inspector-error').classList.remove('hidden')
+  }
+}
+
+/* ── Unified Status Rendering (Rail + Space 2 Studio + Space 4 Node/Engine) ── */
+
+function renderStudio(studio) {
+  const activeFolder = studio.activeFolder
+  $('studio-active-title').textContent = activeFolder ? activeFolder.title : 'No folder selected'
+  $('studio-active-path').textContent = activeFolder ? activeFolder.path : '—'
+  $('studio-active-badge').textContent = activeFolder?.valid ? `Pal v${activeFolder.language}` : 'Unconfigured'
+  $('studio-entry-count').textContent = String(activeFolder?.entryCount ?? 0)
+  $('studio-media-count').textContent = String(activeFolder?.mediaCount ?? 0)
+  $('studio-rig-state').textContent = activeFolder?.hasRig ? 'rig.pal active' : 'Standard'
+
+  const select = $('studio-folder-select')
+  if (select) {
+    clearChildren(select)
+    if (!studio.folders.length) {
+      const opt = createEl('option', '', 'No Scape folder selected')
+      opt.value = ''
+      select.appendChild(opt)
+    } else {
+      for (const folder of studio.folders) {
+        const opt = createEl('option', '', folder.title)
+        opt.value = folder.path
+        if (activeFolder && activeFolder.path === folder.path) opt.selected = true
+        select.appendChild(opt)
+      }
+    }
+  }
+
+  const running = Boolean(studio.studioServer.running)
+  const managed = Boolean(studio.studioServer.managed)
+  const mismatch = Boolean(studio.studioServer.folderMismatch)
+
+  $('studio-server-dot').classList.toggle('is-live', running)
+  $('studio-server-state').textContent = running ? (managed ? 'Live (Managed)' : 'Live') : 'Off'
+  $('studio-server-url').textContent = studio.studioServer.url
+  $('studio-output-link').href = studio.studioServer.outputUrl
+  $('studio-remote-link').href = studio.studioServer.remoteUrl
+  $('studio-popout-link').href = studio.studioServer.url
+
+  const toggleBtn = $('studio-toggle-btn')
+  if (toggleBtn) {
+    toggleBtn.textContent = running ? (managed ? 'Stop Studio' : 'Live') : 'Start Studio'
+    toggleBtn.className = running ? 'btn btn-secondary' : 'btn btn-primary'
+    toggleBtn.disabled = running && !managed
+  }
+
+  $('studio-reload-folder-btn')?.classList.toggle('hidden', !mismatch)
+
+  const viewerLink = $('studio-viewer-link')
+  if (viewerLink) {
+    viewerLink.href = studio.viewerUrl
+    viewerLink.classList.toggle('hidden', !studio.viewerAvailable)
+  }
+
+  const liveWrap = $('studio-live-wrap')
+  const emptyWrap = $('studio-launch-empty')
+  const frame = $('studio-frame')
+  if (running) {
+    liveWrap?.classList.remove('hidden')
+    emptyWrap?.classList.add('hidden')
+    if (frame && studioFrameLoadedUrl !== studio.studioServer.url) {
+      studioFrameLoadedUrl = studio.studioServer.url
+      frame.src = studio.studioServer.url
+    }
+  } else {
+    liveWrap?.classList.add('hidden')
+    emptyWrap?.classList.remove('hidden')
+    if (frame && studioFrameLoadedUrl !== null) {
+      studioFrameLoadedUrl = null
+      frame.removeAttribute('src')
+    }
+  }
+}
+
 function renderUnifiedStatus(status) {
   latestStatus = status
-  const { activeNode, localNode, vault, studio, engine } = status
+  const { activeNode, localNode, studio, engine } = status
 
   // Left rail status pill
   const railDot = $('rail-node-dot')
@@ -77,84 +530,47 @@ function renderUnifiedStatus(status) {
     railDot.classList.toggle('is-warn', activeNode.mode === 'local' && !localNode.running)
   }
   if (railLocalHint) {
-    railLocalHint.textContent = localNode.running ? `Local Node · 127.0.0.1:${localNode.port}` : 'Local Node · Off'
+    const engLabel = localNode.engine === 'rust' ? 'Rust' : 'TS'
+    railLocalHint.textContent = localNode.running
+      ? `Local Node (${engLabel}) · 127.0.0.1:${localNode.port}`
+      : 'Local Node · Off'
   }
 
-  // Space 2: Studio
-  const activeFolder = studio.activeFolder
-  $('studio-active-title').textContent = activeFolder ? activeFolder.title : 'No folder selected'
-  $('studio-active-path').textContent = activeFolder ? activeFolder.path : '—'
-  $('studio-active-badge').textContent = activeFolder?.valid ? `Pal v${activeFolder.language}` : 'Unconfigured'
-  $('studio-entry-count').textContent = String(activeFolder?.entryCount ?? 0)
-  $('studio-media-count').textContent = String(activeFolder?.mediaCount ?? 0)
-  $('studio-rig-state').textContent = activeFolder?.hasRig ? 'rig.pal active' : 'Standard'
+  // Space 2: Embedded Live Studio
+  renderStudio(studio)
 
-  const studioDot = $('studio-server-dot')
-  studioDot.classList.toggle('is-live', Boolean(studio.studioServer.running))
-  $('studio-server-state').textContent = studio.studioServer.running ? 'Live' : 'Not running'
-  $('studio-server-url').textContent = studio.studioServer.url
-  $('studio-open-link').href = studio.studioServer.url
-  $('studio-output-link').href = studio.studioServer.outputUrl
-  $('studio-remote-link').href = studio.studioServer.remoteUrl
-  const viewerLink = $('studio-viewer-link')
-  if (viewerLink) {
-    viewerLink.href = studio.viewerUrl
-    viewerLink.classList.toggle('hidden', !studio.viewerAvailable)
+  // Space 4: Local Node & Engine
+  const rustAvailable = Boolean(engine.rust.available)
+  if (localNode.running && localNode.engine) {
+    selectedLocalNodeEngine = localNode.engine
+  } else if (!rustAvailable && selectedLocalNodeEngine === 'rust') {
+    selectedLocalNodeEngine = 'typescript'
   }
 
-  const foldersList = $('studio-folders-list')
-  clearChildren(foldersList)
-  if (!studio.folders.length) {
-    foldersList.appendChild(createEl('div', 'empty-inline', 'No recent local Scape folders yet.'))
-  } else {
-    for (const folder of studio.folders) {
-      const row = createEl('div', 'list-item')
-      const main = createEl('div', 'list-item-main')
-      main.appendChild(createEl('span', 'list-item-title', folder.title))
-      main.appendChild(createEl('span', 'mono muted', folder.path))
-      row.appendChild(main)
-      const isCurrent = activeFolder && activeFolder.path === folder.path
-      const actionBtn = createEl(
-        'button',
-        isCurrent ? 'btn btn-primary' : 'btn btn-secondary',
-        isCurrent ? 'Active' : 'Open',
-      )
-      actionBtn.type = 'button'
-      actionBtn.disabled = Boolean(isCurrent)
-      actionBtn.addEventListener('click', () => {
-        void openStudioFolder(folder.path)
-      })
-      row.appendChild(actionBtn)
-      foldersList.appendChild(row)
+  const tsChoiceBtn = $('engine-select-ts')
+  const rsChoiceBtn = $('engine-select-rs')
+  if (tsChoiceBtn) tsChoiceBtn.classList.toggle('is-active', selectedLocalNodeEngine === 'typescript')
+  if (rsChoiceBtn) {
+    rsChoiceBtn.disabled = !rustAvailable
+    rsChoiceBtn.classList.toggle('is-active', selectedLocalNodeEngine === 'rust')
+    rsChoiceBtn.title = rustAvailable ? 'Run built-in Local Node on native Rust engine' : engine.rust.buildHint
+  }
+
+  const engineHint = $('local-node-engine-hint')
+  if (engineHint) {
+    if (!rustAvailable) {
+      engineHint.textContent = `Rust engine optional · compile with: ${engine.rust.buildHint}`
+      engineHint.classList.remove('hidden')
+    } else {
+      engineHint.classList.add('hidden')
     }
   }
 
-  // Space 3: Vault
-  $('vault-identity-name').textContent =
-    vault.identity.displayName ?? (vault.identity.initialized ? 'Unnamed Identity' : 'Not initialized yet')
-  $('vault-identity-person').textContent = vault.identity.person ?? 'Set up or import your local key log in Vault.'
-  $('vault-identity-state').textContent = vault.identity.initialized ? 'Verified' : 'Setup needed'
-  $('vault-identity-dot').classList.toggle('is-live', Boolean(vault.identity.initialized))
-  if (vault.identity.displayName && !$('vault-display-name-input').value) {
-    $('vault-display-name-input').value = vault.identity.displayName
-  }
-
-  $('vault-lock-state').textContent = vault.vault.unlocked
-    ? 'Unlocked'
-    : vault.vault.initialized
-      ? 'Locked'
-      : 'Not created'
-  $('vault-lock-dot').classList.toggle('is-live', Boolean(vault.vault.unlocked))
-  $('vault-item-count').textContent = String(vault.vault.itemCount)
-  $('vault-people-count').textContent = String(vault.contactsCount)
-  $('vault-inbox-count').textContent = String(vault.inboxOfferCount)
-  $('vault-home-path').textContent = vault.homeDir
-
-  // Space 4: Local Node & Engine
   const localDot = $('local-node-dot')
   localDot.classList.toggle('is-live', Boolean(localNode.running))
+  const runningEngineName = localNode.engine === 'rust' ? 'Rust' : 'TypeScript'
   $('local-node-headline').textContent = localNode.running
-    ? `Built-in Local Node · Running on 127.0.0.1:${localNode.port}`
+    ? `Built-in Local Node (${runningEngineName}) · 127.0.0.1:${localNode.port}`
     : 'Built-in Local Node · Off'
   $('local-node-subline').textContent = localNode.running
     ? `Serving xpscapes-node@1 locally at ${localNode.url}. Data stored in ${localNode.dataDir}.`
@@ -179,7 +595,6 @@ function renderUnifiedStatus(status) {
   $('count-expressions').textContent = String(localNode.counts.expressions)
   $('count-identities').textContent = String(localNode.counts.identities)
 
-  // Active mode buttons
   $('active-mode-badge').textContent = activeNode.label
   document.querySelectorAll('.mode-option').forEach((btn) => {
     btn.classList.toggle('is-active', btn.dataset.nodeMode === activeNode.mode)
@@ -189,11 +604,10 @@ function renderUnifiedStatus(status) {
     customInput.value = activeNode.customNodeUrl
   }
 
-  // Engine availability
   $('bench-ts-runtime').textContent = engine.typescript.runtime
-  $('bench-rs-dot').classList.toggle('is-live', Boolean(engine.rust.available))
-  $('bench-rs-status').textContent = engine.rust.available ? 'Built' : 'Not compiled'
-  if (!engine.rust.available) {
+  $('bench-rs-dot').classList.toggle('is-live', rustAvailable)
+  $('bench-rs-status').textContent = rustAvailable ? 'Built' : 'Not compiled'
+  if (!rustAvailable) {
     $('bench-rs-detail').textContent = `Optional native engine · build with: ${engine.rust.buildHint}`
   }
 }
@@ -206,6 +620,8 @@ async function loadStatus() {
 
 async function loadExplore() {
   const data = await requestJson('/api/desktop/explore')
+  latestExplore = data
+
   $('explore-source-meta').textContent = data.activeNodeUrl ? `${data.label} · ${data.activeNodeUrl}` : data.label
   $('explore-status-dot').classList.toggle('is-live', Boolean(data.reachable))
   $('explore-status-dot').classList.toggle('is-warn', !data.reachable)
@@ -228,11 +644,52 @@ async function loadExplore() {
       const card = createEl('div', 'card')
       const head = createEl('div', 'card-head')
       head.appendChild(createEl('h3', '', venue.title ?? venue.venue ?? venue.id ?? 'Curated Venue'))
-      const itemCount = Array.isArray(venue.items) ? venue.items.length : 0
-      const badgeLabel = itemCount > 0 ? `${venue.status ?? 'active'} · ${itemCount} works` : (venue.status ?? 'active')
+      const items = Array.isArray(venue.items) ? venue.items : []
+      const badgeLabel =
+        items.length > 0 ? `${venue.status ?? 'active'} · ${items.length} works` : (venue.status ?? 'active')
       head.appendChild(createEl('span', 'badge', badgeLabel))
       card.appendChild(head)
       if (venue.description) card.appendChild(createEl('p', 'muted', venue.description))
+
+      if (items.length > 0) {
+        const worksWrap = createEl('div', 'venue-works')
+        for (const item of items) {
+          const row = createEl('div', 'work-row')
+          const main = createEl('div', 'work-row-main')
+          const rowHead = createEl('div', 'work-row-head')
+          rowHead.appendChild(createEl('span', 'work-row-title', item.title || item.project || item.slug || 'Scape'))
+          if (item.topic) rowHead.appendChild(createEl('span', 'badge', item.topic))
+          main.appendChild(rowHead)
+          if (item.note) main.appendChild(createEl('p', 'muted', item.note))
+          row.appendChild(main)
+
+          const target = {
+            title: item.title || item.project || item.slug || 'Scape',
+            slug: item.slug || undefined,
+            releaseId: item.release || undefined,
+            manifest: item.manifest || undefined,
+          }
+          const hasLocator = Boolean(target.slug || target.releaseId || target.manifest)
+
+          const actions = createEl('div', 'work-row-actions')
+          const playBtn = createEl('button', 'btn btn-primary', 'Play')
+          playBtn.type = 'button'
+          playBtn.disabled = !hasLocator
+          playBtn.addEventListener('click', () => void playExploreTarget(target))
+
+          const inspectBtn = createEl('button', 'btn btn-secondary', 'Inspect')
+          inspectBtn.type = 'button'
+          inspectBtn.disabled = !hasLocator
+          inspectBtn.addEventListener('click', () => void inspectExploreTarget(target))
+
+          actions.appendChild(playBtn)
+          actions.appendChild(inspectBtn)
+          row.appendChild(actions)
+          worksWrap.appendChild(row)
+        }
+        card.appendChild(worksWrap)
+      }
+
       venuesGrid.appendChild(card)
     }
   }
@@ -243,54 +700,42 @@ async function loadExplore() {
     scapesGrid.appendChild(createEl('div', 'empty-card', 'No public Scapes listed on this node yet.'))
   } else {
     for (const repo of data.repos) {
-      const card = createEl('div', 'card')
+      const card = createEl('div', 'card scape-card')
+      const top = createEl('div', '')
       const head = createEl('div', 'card-head')
-      head.appendChild(createEl('h3', '', repo.title ?? repo.name ?? 'Scape'))
+      head.appendChild(createEl('h3', '', repo.title ?? repo.slug ?? repo.name ?? 'Scape'))
       head.appendChild(createEl('span', 'badge', repo.releaseBranch ?? 'main'))
-      card.appendChild(head)
-      if (repo.name) card.appendChild(createEl('p', 'mono muted', repo.name))
+      top.appendChild(head)
+      const subtitle = repo.slug || repo.name || ''
+      if (subtitle) top.appendChild(createEl('p', 'mono muted', subtitle))
+      if (repo.latest?.manifest) {
+        top.appendChild(createEl('p', 'mono muted', `${repo.latest.manifest.slice(0, 22)}…`))
+      }
+      card.appendChild(top)
+
+      const target = {
+        title: repo.title ?? repo.slug ?? repo.name ?? 'Scape',
+        slug: repo.slug || repo.name || undefined,
+        releaseId: repo.latest?.id || undefined,
+        manifest: repo.latest?.manifest || undefined,
+      }
+      const canOpen = Boolean(repo.latest?.packageUrl || repo.latest?.manifest || target.slug)
+
+      const actions = createEl('div', 'scape-card-actions')
+      const playBtn = createEl('button', 'btn btn-primary', 'Play')
+      playBtn.type = 'button'
+      playBtn.disabled = !canOpen
+      playBtn.addEventListener('click', () => void playExploreTarget(target))
+
+      const inspectBtn = createEl('button', 'btn btn-secondary', 'Inspect')
+      inspectBtn.type = 'button'
+      inspectBtn.disabled = !canOpen
+      inspectBtn.addEventListener('click', () => void inspectExploreTarget(target))
+
+      actions.appendChild(playBtn)
+      actions.appendChild(inspectBtn)
+      card.appendChild(actions)
       scapesGrid.appendChild(card)
-    }
-  }
-}
-
-async function loadVaultLists() {
-  const [published, backups] = await Promise.all([
-    requestJson('/vault-api/api/scapes/published').catch(() => ({ projects: [] })),
-    requestJson('/vault-api/api/backup/list').catch(() => ({ backups: [] })),
-  ])
-
-  const projects = Array.isArray(published.projects) ? published.projects : []
-  $('vault-published-count').textContent = String(projects.length)
-  const pubList = $('vault-published-list')
-  clearChildren(pubList)
-  if (!projects.length) {
-    pubList.appendChild(createEl('div', 'empty-inline', 'No published Scapes tracked yet.'))
-  } else {
-    for (const proj of projects) {
-      const row = createEl('div', 'list-item')
-      const main = createEl('div', 'list-item-main')
-      main.appendChild(createEl('span', 'list-item-title', proj.repo ?? proj.project ?? 'Scape'))
-      main.appendChild(createEl('span', 'mono muted', proj.nodeUrl ?? ''))
-      row.appendChild(main)
-      pubList.appendChild(row)
-    }
-  }
-
-  const backupItems = Array.isArray(backups.backups) ? backups.backups : []
-  $('vault-backups-count').textContent = String(backupItems.length)
-  const bList = $('vault-backups-list')
-  clearChildren(bList)
-  if (!backupItems.length) {
-    bList.appendChild(createEl('div', 'empty-inline', 'No local snapshots yet.'))
-  } else {
-    for (const item of backupItems) {
-      const row = createEl('div', 'list-item')
-      const main = createEl('div', 'list-item-main')
-      main.appendChild(createEl('span', 'list-item-title', item.name ?? 'Snapshot'))
-      main.appendChild(createEl('span', 'mono muted', item.createdAt ?? ''))
-      row.appendChild(main)
-      bList.appendChild(row)
     }
   }
 }
@@ -298,10 +743,53 @@ async function loadVaultLists() {
 async function openStudioFolder(folderPath) {
   try {
     await requestJson('/api/desktop/studio/open', { method: 'POST', body: { path: folderPath } })
+    $('studio-open-form')?.classList.add('hidden')
     await loadStatus()
     showToast('Opened Scape folder.')
   } catch (error) {
     showToast(error instanceof Error ? error.message : 'Could not open folder.')
+  }
+}
+
+async function startLiveStudio(restart = false) {
+  const toggleBtn = $('studio-toggle-btn')
+  const heroBtn = $('studio-hero-start-btn')
+  const reloadBtn = $('studio-reload-folder-btn')
+  if (toggleBtn) toggleBtn.disabled = true
+  if (heroBtn) {
+    heroBtn.disabled = true
+    heroBtn.textContent = 'Starting Live Studio…'
+  }
+  if (reloadBtn) reloadBtn.disabled = true
+
+  try {
+    if (restart) studioFrameLoadedUrl = null
+    await requestJson('/api/desktop/studio/start', { method: 'POST', body: { restart } })
+    await loadStatus()
+    showToast(restart ? 'Live Studio reloaded on active folder.' : 'Live Studio is running.')
+  } catch (error) {
+    showToast(error instanceof Error ? error.message : 'Could not start Live Studio.')
+  } finally {
+    if (toggleBtn) toggleBtn.disabled = false
+    if (heroBtn) {
+      heroBtn.disabled = false
+      heroBtn.textContent = 'Start Live Studio'
+    }
+    if (reloadBtn) reloadBtn.disabled = false
+  }
+}
+
+async function stopLiveStudio() {
+  const toggleBtn = $('studio-toggle-btn')
+  if (toggleBtn) toggleBtn.disabled = true
+  try {
+    await requestJson('/api/desktop/studio/stop', { method: 'POST', body: {} })
+    await loadStatus()
+    showToast('Live Studio stopped.')
+  } catch (error) {
+    showToast(error instanceof Error ? error.message : 'Could not stop Live Studio.')
+  } finally {
+    if (toggleBtn) toggleBtn.disabled = false
   }
 }
 
@@ -310,15 +798,43 @@ async function toggleLocalNode() {
   btn.disabled = true
   try {
     const isRunning = Boolean(latestStatus?.localNode?.running)
-    const endpoint = isRunning ? '/api/desktop/local-node/stop' : '/api/desktop/local-node/start'
-    await requestJson(endpoint, { method: 'POST', body: {} })
+    if (isRunning) {
+      await requestJson('/api/desktop/local-node/stop', { method: 'POST', body: {} })
+      showToast('Built-in Local Node stopped.')
+    } else {
+      await requestJson('/api/desktop/local-node/start', {
+        method: 'POST',
+        body: { engine: selectedLocalNodeEngine },
+      })
+      showToast(`Built-in Local Node (${selectedLocalNodeEngine === 'rust' ? 'Rust' : 'TypeScript'}) running.`)
+    }
     await loadStatus()
     await loadExplore()
-    showToast(isRunning ? 'Built-in Local Node stopped.' : 'Built-in Local Node running.')
   } catch (error) {
     showToast(error instanceof Error ? error.message : 'Local Node toggle failed.')
   } finally {
     btn.disabled = false
+  }
+}
+
+async function selectLocalNodeEngine(engine) {
+  selectedLocalNodeEngine = engine
+  $('engine-select-ts')?.classList.toggle('is-active', engine === 'typescript')
+  $('engine-select-rs')?.classList.toggle('is-active', engine === 'rust')
+
+  if (latestStatus?.localNode?.running && latestStatus.localNode.engine !== engine) {
+    try {
+      await requestJson('/api/desktop/local-node/start', {
+        method: 'POST',
+        body: { engine },
+      })
+      await loadStatus()
+      await loadExplore()
+      showToast(`Switched Local Node engine to ${engine === 'rust' ? 'Rust' : 'TypeScript'}.`)
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : 'Could not switch Local Node engine.')
+      await loadStatus()
+    }
   }
 }
 
@@ -396,18 +912,62 @@ function wireEvents() {
   })
 
   $('rail-node-pill')?.addEventListener('click', () => setSpace('node'))
+
+  // Space 1: Explore, Local .scape File, Player Stage, Inspector
   $('explore-refresh-btn')?.addEventListener('click', () => void loadExplore())
-  $('studio-refresh-btn')?.addEventListener('click', () => void loadStatus())
-  $('vault-refresh-btn')?.addEventListener('click', () => {
-    void Promise.all([loadStatus(), loadVaultLists()])
+  $('explore-open-local-btn')?.addEventListener('click', () => {
+    const input = $('explore-local-file-input')
+    if (input) {
+      input.value = ''
+      input.click()
+    }
+  })
+  $('explore-local-file-input')?.addEventListener('change', (event) => {
+    const file = event.target?.files?.[0]
+    if (file) void playLocalScapeFile(file)
+  })
+  $('explore-player-back-btn')?.addEventListener('click', () => closeExplorePlayer())
+  $('explore-player-inspect-btn')?.addEventListener('click', () => {
+    if (activeExploreTarget) {
+      cancelPlayerHandoff()
+      const mount = $('explore-player-mount')
+      if (mount) clearChildren(mount)
+      void inspectExploreTarget(activeExploreTarget)
+    }
+  })
+  $('inspector-back-btn')?.addEventListener('click', () => setExploreMode('browse'))
+  $('inspector-play-btn')?.addEventListener('click', () => {
+    if (activeExploreTarget) void playExploreTarget(activeExploreTarget)
   })
 
+  // Space 2: Embedded Live Studio & Folder Switcher
+  $('studio-folder-select')?.addEventListener('change', (event) => {
+    const value = event.target?.value
+    if (value) void openStudioFolder(value)
+  })
+  $('studio-open-toggle-btn')?.addEventListener('click', () => {
+    const form = $('studio-open-form')
+    if (!form) return
+    form.classList.toggle('hidden')
+    if (!form.classList.contains('hidden')) $('studio-folder-input')?.focus()
+  })
+  $('studio-open-cancel-btn')?.addEventListener('click', () => {
+    $('studio-open-form')?.classList.add('hidden')
+  })
   $('studio-open-form')?.addEventListener('submit', (event) => {
     event.preventDefault()
     const value = $('studio-folder-input').value.trim()
     if (value) void openStudioFolder(value)
   })
-
+  $('studio-toggle-btn')?.addEventListener('click', () => {
+    if (latestStatus?.studio?.studioServer?.running) {
+      void stopLiveStudio()
+    } else {
+      void startLiveStudio(false)
+    }
+  })
+  $('studio-hero-start-btn')?.addEventListener('click', () => void startLiveStudio(false))
+  $('studio-reload-folder-btn')?.addEventListener('click', () => void startLiveStudio(true))
   $('studio-pack-btn')?.addEventListener('click', async () => {
     try {
       const packed = await requestJson('/api/desktop/studio/pack-active', { method: 'POST', body: {} })
@@ -420,31 +980,9 @@ function wireEvents() {
     }
   })
 
-  $('vault-name-form')?.addEventListener('submit', async (event) => {
-    event.preventDefault()
-    const displayName = $('vault-display-name-input').value.trim()
-    try {
-      await requestJson('/vault-api/api/identity/config', {
-        method: 'POST',
-        body: { displayName },
-      })
-      await loadStatus()
-      showToast('Display name saved.')
-    } catch (error) {
-      showToast(error instanceof Error ? error.message : 'Could not update display name.')
-    }
-  })
-
-  $('vault-backup-btn')?.addEventListener('click', async () => {
-    try {
-      await requestJson('/vault-api/api/backup/create', { method: 'POST', body: {} })
-      await loadVaultLists()
-      showToast('Local backup snapshot created.')
-    } catch (error) {
-      showToast(error instanceof Error ? error.message : 'Backup failed.')
-    }
-  })
-
+  // Space 4: Local Node Engine Toggle & Mode Switcher
+  $('engine-select-ts')?.addEventListener('click', () => void selectLocalNodeEngine('typescript'))
+  $('engine-select-rs')?.addEventListener('click', () => void selectLocalNodeEngine('rust'))
   $('local-node-toggle-btn')?.addEventListener('click', () => void toggleLocalNode())
 
   document.querySelectorAll('.mode-option').forEach((btn) => {
@@ -474,4 +1012,4 @@ function wireEvents() {
 }
 
 wireEvents()
-void Promise.all([loadStatus(), loadExplore(), loadVaultLists()])
+void Promise.all([loadStatus(), loadExplore()])

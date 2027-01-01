@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto'
+import { createHmac, randomBytes } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -7,6 +7,7 @@ import type { OfficialSeedNode } from '@xpscapes/protocol/scope'
 import { DEFAULT_LOCAL_NODE_PORT, DesktopConfigStore, resolveDesktopHome } from './lib/config-store.ts'
 import {
   applyDesktopHeaders,
+  applyEmbeddedVaultHeaders,
   DesktopHttpError,
   readDesktopJsonBody,
   sendDesktopJson,
@@ -15,8 +16,13 @@ import {
 import { BenchmarkService } from './modules/benchmark/_services/benchmark-service.ts'
 import { resolveActiveNodeTarget, validateNodeModeSelection } from './modules/local-node/_domain/node-mode.ts'
 import { LocalNodeController } from './modules/local-node/_services/local-node-controller.ts'
-import { StudioService } from './modules/studio-bridge/_services/studio-service.ts'
-import { assertAllowedVaultBridgePath, VaultBridge } from './modules/vault-bridge/_services/vault-bridge.ts'
+import { StudioService, type StudioLaunchCommand } from './modules/studio-bridge/_services/studio-service.ts'
+import {
+  assertAllowedVaultBridgePath,
+  assertSafeEmbeddedVaultPath,
+  renderEmbeddedVaultHtml,
+  VaultBridge,
+} from './modules/vault-bridge/_services/vault-bridge.ts'
 
 export type DesktopAppOptions = {
   readonly homeDir?: string
@@ -25,12 +31,15 @@ export type DesktopAppOptions = {
   readonly localNodePort?: number
   readonly studioUrl?: string
   readonly probeStudio?: boolean
+  readonly studioCommand?: StudioLaunchCommand
   readonly uiDir?: string
+  readonly vaultUiDir?: string
   readonly repoRoot?: string
   readonly autoStartLocalNode?: boolean
   readonly scryptN?: number
   readonly rustBinaryPath?: string | null
   readonly officialSeedNodes?: readonly OfficialSeedNode[]
+  readonly launchSecret?: string
 }
 
 export type RunningDesktopApp = {
@@ -40,6 +49,7 @@ export type RunningDesktopApp = {
   readonly configPath: string
   readonly csrfToken: string
   readonly vaultPort: number
+  readonly launchProof?: string
   stop(): Promise<void>
 }
 
@@ -51,6 +61,19 @@ function resolveDefaultUiDir(): string {
 
 function resolveDefaultRepoRoot(): string {
   return resolve(import.meta.dirname, '..', '..', '..')
+}
+
+function resolveVaultUiDir(repoRoot: string, override?: string): string {
+  if (override) return resolve(override)
+  const candidates = [
+    join(import.meta.dirname, 'vault-ui'),
+    resolve(repoRoot, 'apps', 'vault', 'ui'),
+    resolve(import.meta.dirname, '..', '..', 'vault', 'ui'),
+  ]
+  for (const candidate of candidates) {
+    if (existsSync(join(candidate, 'index.html'))) return candidate
+  }
+  return resolve(repoRoot, 'apps', 'vault', 'ui')
 }
 
 export async function startDesktopApp(options: DesktopAppOptions = {}): Promise<RunningDesktopApp> {
@@ -73,20 +96,26 @@ export async function startDesktopApp(options: DesktopAppOptions = {}): Promise<
   const homeDir = resolveDesktopHome(options.homeDir)
   const repoRoot = resolve(options.repoRoot ?? resolveDefaultRepoRoot())
   const uiDir = options.uiDir ?? resolveDefaultUiDir()
+  const vaultUiDir = resolveVaultUiDir(repoRoot, options.vaultUiDir)
   const csrfToken = randomBytes(32).toString('hex')
+  const launchSecret = options.launchSecret ?? process.env.XPS_DESKTOP_LAUNCH_SECRET
+  let launchProof: string | undefined
 
   const configStore = new DesktopConfigStore(homeDir, { defaultLocalNodePort })
-  const localNode = new LocalNodeController(configStore)
   const studioService = new StudioService({
     configStore,
     repoRoot,
     studioUrl: options.studioUrl,
     probeStudio: options.probeStudio,
+    studioCommand: options.studioCommand,
   })
   const benchmarkService = new BenchmarkService({
     repoRoot,
     resolveDefaultScapePath: () => studioService.resolveActiveScapePath(),
     rustBinaryPath: options.rustBinaryPath,
+  })
+  const localNode = new LocalNodeController(configStore, {
+    findRustBinary: () => benchmarkService.findRustBinary(),
   })
   const vaultBridge = await VaultBridge.start({
     homeDir,
@@ -98,9 +127,17 @@ export async function startDesktopApp(options: DesktopAppOptions = {}): Promise<
     await localNode.start()
   }
 
+  const studioOrigin = studioService.getStudioOrigin()
+
   const indexTemplate = readFileSync(join(uiDir, 'index.html'), 'utf8')
   const stylesCss = readFileSync(join(uiDir, 'styles.css'))
   const appJs = readFileSync(join(uiDir, 'app.js'))
+
+  // Embedded Vault UI assets read directly from disk (never fetched from Vault with Vault's internal CSRF token).
+  const vaultIndexTemplate = readFileSync(join(vaultUiDir, 'index.html'), 'utf8')
+  const vaultStylesCss = readFileSync(join(vaultUiDir, 'styles.css'))
+  const vaultQrJs = readFileSync(join(vaultUiDir, 'qr.js'))
+  const vaultAppJs = readFileSync(join(vaultUiDir, 'app.js'))
 
   const buildActiveNodeTarget = () => {
     const cfg = configStore.get()
@@ -133,7 +170,7 @@ export async function startDesktopApp(options: DesktopAppOptions = {}): Promise<
   }
 
   const handleRequest = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
-    applyDesktopHeaders(res)
+    applyDesktopHeaders(res, studioOrigin)
 
     if (!verifyDesktopRequest(req, csrfToken)) {
       sendDesktopJson(res, 403, { error: 'Forbidden: invalid local Host, Origin, Sec-Fetch-Site, or X-XP-Token.' })
@@ -152,7 +189,7 @@ export async function startDesktopApp(options: DesktopAppOptions = {}): Promise<
     }
     const pathname = url.pathname
 
-    // Mounted Pillar 2: Embedded @xpscapes/vault bridge (`/vault-api/*`) with strict raw+parsed path allowlist
+    // Mounted Pillar 2 (API-only bridge): `/vault-api/*` remains strictly locked down (no static HTML/JS).
     if (rawPath === '/vault-api' || rawPath.startsWith('/vault-api/')) {
       const rawStripped = rawPath.slice('/vault-api'.length) || '/'
       const safeRaw = assertAllowedVaultBridgePath(rawStripped)
@@ -161,6 +198,60 @@ export async function startDesktopApp(options: DesktopAppOptions = {}): Promise<
         throw new DesktopHttpError(400, 'Invalid Vault bridge path.')
       }
       await vaultBridge.forwardRequest(req, res, safeRaw, url.search)
+      return
+    }
+
+    // Mounted Pillar 2 (Full Native Space 3 UI): `/embedded-vault/*`
+    // Serves Vault static assets directly from disk with Desktop's CSRF token (Vault's internal token never leaves server).
+    if (rawPath === '/embedded-vault' || rawPath.startsWith('/embedded-vault/')) {
+      const rawStripped = rawPath.slice('/embedded-vault'.length) || '/'
+      const safeRaw = assertSafeEmbeddedVaultPath(rawStripped)
+      const parsedStripped = pathname.slice('/embedded-vault'.length) || '/'
+      if (parsedStripped !== safeRaw) {
+        throw new DesktopHttpError(400, 'Invalid embedded Vault path.')
+      }
+
+      if (req.method === 'GET' && (safeRaw === '/' || safeRaw === '/index.html')) {
+        const html = Buffer.from(renderEmbeddedVaultHtml(vaultIndexTemplate, csrfToken), 'utf8')
+        applyEmbeddedVaultHeaders(res)
+        res.writeHead(200, {
+          'Content-Type': 'text/html; charset=utf-8',
+          'Content-Length': html.byteLength,
+        })
+        res.end(html)
+        return
+      }
+      if (req.method === 'GET' && safeRaw === '/styles.css') {
+        applyEmbeddedVaultHeaders(res)
+        res.writeHead(200, {
+          'Content-Type': 'text/css; charset=utf-8',
+          'Content-Length': vaultStylesCss.byteLength,
+        })
+        res.end(vaultStylesCss)
+        return
+      }
+      if (req.method === 'GET' && safeRaw === '/qr.js') {
+        applyEmbeddedVaultHeaders(res)
+        res.writeHead(200, {
+          'Content-Type': 'application/javascript; charset=utf-8',
+          'Content-Length': vaultQrJs.byteLength,
+        })
+        res.end(vaultQrJs)
+        return
+      }
+      if (req.method === 'GET' && safeRaw === '/app.js') {
+        applyEmbeddedVaultHeaders(res)
+        res.writeHead(200, {
+          'Content-Type': 'application/javascript; charset=utf-8',
+          'Content-Length': vaultAppJs.byteLength,
+        })
+        res.end(vaultAppJs)
+        return
+      }
+
+      // Forward `/embedded-vault/viewer.html` and `/embedded-vault/api/*` through the exact allowlist + CSRF translator.
+      const allowedForward = assertAllowedVaultBridgePath(safeRaw)
+      await vaultBridge.forwardRequest(req, res, allowedForward, url.search)
       return
     }
 
@@ -194,19 +285,34 @@ export async function startDesktopApp(options: DesktopAppOptions = {}): Promise<
       return
     }
 
+    // Health + optional HMAC launch proof for native Tauri v2 sidecar handshake
+    if (req.method === 'GET' && pathname === '/api/desktop/health') {
+      sendDesktopJson(res, 200, {
+        ok: true,
+        app: 'xpscapes-desktop@1',
+        ...(launchProof ? { launchProof } : {}),
+      })
+      return
+    }
+
     // Unified status across all 4 spaces
     if (req.method === 'GET' && pathname === '/api/desktop/status') {
       sendDesktopJson(res, 200, await buildUnifiedStatus())
       return
     }
 
-    // Explore space: Curated Venues + Public Scapes from the active network target
+    // Space 1: Explore Curated Venues + Public Scapes & In-App Verified Player
     if (req.method === 'GET' && pathname === '/api/desktop/explore') {
       sendDesktopJson(res, 200, await localNode.fetchExplore(buildActiveNodeTarget()))
       return
     }
+    if (req.method === 'POST' && pathname === '/api/desktop/explore/open-scape') {
+      const body = await readDesktopJsonBody(req)
+      sendDesktopJson(res, 200, await localNode.openExploreScape(buildActiveNodeTarget(), body))
+      return
+    }
 
-    // Mounted Pillar 1: Built-in Local Node lifecycle & active node mode
+    // Space 4: Built-in Local Node lifecycle (TypeScript + Rust engines) & active node mode
     if (req.method === 'POST' && pathname === '/api/desktop/local-node/start') {
       const body = await readDesktopJsonBody(req)
       let requestedPort: number | undefined
@@ -217,7 +323,7 @@ export async function startDesktopApp(options: DesktopAppOptions = {}): Promise<
         requestedPort = body.port
       }
       const autoStart = typeof body.autoStart === 'boolean' ? body.autoStart : undefined
-      const status = await localNode.start({ port: requestedPort, autoStart })
+      const status = await localNode.start({ port: requestedPort, autoStart, engine: body.engine })
       sendDesktopJson(res, 200, { localNode: status, activeNode: buildActiveNodeTarget() })
       return
     }
@@ -249,9 +355,19 @@ export async function startDesktopApp(options: DesktopAppOptions = {}): Promise<
       return
     }
 
-    // Mounted Pillar 3: Studio & playback workspace
+    // Space 2: Embedded Live Studio & Rig Patchbay
     if (req.method === 'GET' && pathname === '/api/desktop/studio') {
       sendDesktopJson(res, 200, await studioService.getState())
+      return
+    }
+    if (req.method === 'POST' && pathname === '/api/desktop/studio/start') {
+      const body = await readDesktopJsonBody(req)
+      sendDesktopJson(res, 200, await studioService.startStudio({ restart: body.restart === true }))
+      return
+    }
+    if (req.method === 'POST' && pathname === '/api/desktop/studio/stop') {
+      await readDesktopJsonBody(req)
+      sendDesktopJson(res, 200, await studioService.stopStudio())
       return
     }
     if (req.method === 'POST' && pathname === '/api/desktop/studio/open') {
@@ -270,7 +386,7 @@ export async function startDesktopApp(options: DesktopAppOptions = {}): Promise<
       return
     }
 
-    // Mounted Pillar 4: Dual-engine TypeScript vs Rust benchmark
+    // Space 4: Dual-engine TypeScript vs Rust benchmark
     if (req.method === 'POST' && pathname === '/api/desktop/benchmark') {
       const body = await readDesktopJsonBody(req)
       const scapePath = typeof body.scapePath === 'string' && body.scapePath.trim() ? body.scapePath.trim() : undefined
@@ -316,12 +432,16 @@ export async function startDesktopApp(options: DesktopAppOptions = {}): Promise<
       })
     })
   } catch (error) {
+    await studioService.stopStudio()
     await localNode.stop()
     await vaultBridge.stop()
     throw error
   }
 
   const bound = server.address() as AddressInfo
+  if (launchSecret && launchSecret.trim().length > 0) {
+    launchProof = createHmac('sha256', launchSecret.trim()).update(`xpscapes-desktop-ready@${bound.port}`).digest('hex')
+  }
 
   return {
     url: `http://127.0.0.1:${bound.port}`,
@@ -330,6 +450,7 @@ export async function startDesktopApp(options: DesktopAppOptions = {}): Promise<
     configPath: configStore.configPath,
     csrfToken,
     vaultPort: vaultBridge.port,
+    ...(launchProof ? { launchProof } : {}),
     stop: async () => {
       const closed = new Promise<void>((resolveClose, rejectClose) => {
         server.close((err) => (err ? rejectClose(err) : resolveClose()))
@@ -339,6 +460,7 @@ export async function startDesktopApp(options: DesktopAppOptions = {}): Promise<
         await Promise.allSettled(inflight)
       }
       await closed
+      await studioService.stopStudio()
       await localNode.stop()
       await vaultBridge.stop()
     },
