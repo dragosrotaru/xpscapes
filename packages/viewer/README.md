@@ -15,12 +15,7 @@ Works in plain HTML, React, Vue, Svelte, Astro, or any framework. Safe to import
   import '@xpscapes/viewer'
 </script>
 
-<xpscapes-viewer
-  node="https://ulysses.xpscapes.net"
-  slug="first-light"
-  viewer-url="/viewer.html"
-  autoplay
-></xpscapes-viewer>
+<xpscapes-viewer node="https://ulysses.xpscapes.net" slug="first-light" viewer-url="/player.html"></xpscapes-viewer>
 ```
 
 Observed attributes: `node`, `slug`, `src`, `proof`, `trust`, `viewer-url`, `scene`, `autoplay`, `badge`.
@@ -38,12 +33,14 @@ import { mountScapeViewer } from '@xpscapes/viewer/embed'
 
 const viewer = mountScapeViewer(document.getElementById('stage')!, {
   source: { kind: 'node', node: 'https://ulysses.xpscapes.net', slug: 'first-light' },
-  viewerUrl: '/viewer.html',
-  autoplay: true,
+  viewerUrl: '/player.html',
 })
 
 const unsubscribe = viewer.onStateChange((state) => {
-  if (state.phase === 'ready') viewer.setScene(0)
+  if (state.phase === 'ready' && state.controlsSupported) {
+    viewer.setScene(0)
+    viewer.play()
+  }
 })
 
 // Later: aborts in-flight fetches, closes ports, and removes all listeners and DOM nodes.
@@ -72,10 +69,18 @@ if (result.ok) {
 }
 ```
 
+## Choosing `viewerUrl` and live controls
+
+- **Default (`'/player.html'`):** On `xpscapes.com` and site hosts, `/player.html` includes the opaque-origin handoff bridge while `/viewer.html` is served with `Content-Disposition: attachment` for offline downloads.
+- **Vault / Desktop hosts:** Pass `viewerUrl: '/viewer.html'` when embedding against the local Vault or Unified App server.
+- **Same-origin requirement:** Under the `location.origin` opaque-origin handoff bridge, `viewerUrl` must be served from the same origin as the embedding host page so the sandboxed iframe delivers its `MessagePort` to `window.parent`.
+- **Single-use vs. live-control receivers:** Standard handoff receivers close their `MessagePort` immediately after `xpscapes:opened`. `ViewerState.controlsSupported` is `false` for those receivers, and `setScene()` / `play()` / `pause()` honestly return `false` without fabricating state. Receivers that explicitly advertise `{ controls: true }` during `xpscapes:ready` or `xpscapes:opened` keep the port open for live scene and playback control.
+
 ## Security model
 
 - **Strict input validation:** Node addresses pass through `nodeOrigin()` from `@xpscapes/protocol/node/address`. Slugs and URLs reject `javascript:`, `data:`, non-HTTPS remote hosts, credentials, control characters, and `..` path traversal.
 - **Opaque-origin iframe isolation:** The embedded frame always uses `sandbox="allow-scripts"` with `referrerpolicy="no-referrer"` and no `allow-same-origin`, so untrusted Scape code cannot read host cookies or storage.
+- **Full catalog selection binding:** Node releases are verified against the complete catalog selection (`id`, `manifest`, `project`, `branch`, `sequence`) via `matchesSelection()`.
 - **Fail-closed verification:** If a node advertises a `trustUrl` signature preview and that preview fails to load, or if any SHA-256 digest or cryptographic signature check fails, verification enters `phase: 'tampered'` and never mounts an iframe.
 - **Honest trust labels:** `trustSource` distinguishes `'user-trust'` (verified against a caller-supplied trust file), `'node-preview'` (verified against a node's preview trust file), `'manifest-only'` (SHA-256 archive digest verified with no signature trust file), and `'unverified'`.
 

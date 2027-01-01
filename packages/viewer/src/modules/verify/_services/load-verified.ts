@@ -1,12 +1,19 @@
 import { readBoundedBytes, readNodeCatalog } from '@xpscapes/protocol/node/public-api'
-import type { Catalog, Release } from '@xpscapes/protocol/node/catalog'
+import { matchesSelection, type Catalog, type CatalogSelection, type Release } from '@xpscapes/protocol/node/catalog'
 import { decodeRecord, recordId } from '@xpscapes/protocol/record'
 import { MAX_BYTES, unpack } from '@xpscapes/scape-core/package'
-import { MAX_PROOF, openRelease, type OpenedRelease } from '@xpscapes/scape-core/proof'
+import {
+  MAX_LATER_PROOFS,
+  MAX_LATER_TOTAL,
+  MAX_PROOF,
+  openRelease,
+  type OpenedRelease,
+} from '@xpscapes/scape-core/proof'
 import { header } from '@xpscapes/scape-core/scape/header'
-import { sanitizeDisplayText, serializeJsonInput, toArrayBufferBytes } from '../../../lib/bytes.ts'
+import { sanitizeDisplayText, serializeJsonInput, toArrayBufferBytes, utf8ByteLength } from '../../../lib/bytes.ts'
 import {
   DEFAULT_TIMEOUT_MS,
+  validateNow,
   validateTimeoutMs,
   validateViewerSource,
   type TrustSource,
@@ -14,7 +21,10 @@ import {
   type ViewerSource,
 } from '../../embed/_domain/config.ts'
 
+/** For human-authored Pal text (`scape.pal`), matching `package.ts`. */
 const utf8 = new TextDecoder('utf-8', { fatal: true })
+/** For exact JSON verification files (`.proof.json`, `.trust.json`): preserves BOM so JSON refuses it. */
+const exactUtf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
 
 export interface LoadVerifiedOptions {
   readonly fetch?: typeof fetch
@@ -140,6 +150,10 @@ async function fetchBounded(
     credentials: 'omit',
     referrerPolicy: 'no-referrer',
   })
+  if (response.redirected) {
+    void response.body?.cancel().catch(() => {})
+    throw Error('The server returned an unexpected redirect.')
+  }
   const bytes = await readBoundedBytes(response, maxBytes)
   if (bytes.byteLength === 0) {
     throw Error('The server returned an empty file.')
@@ -164,12 +178,13 @@ function decodeBase64Strict(text: string): Uint8Array<ArrayBuffer> {
 
 /**
  * Checks that a proof JSON file is structurally sound and names the unpacked manifest digest
- * (and expected release ID when known), even when no trust file is available for signature verification.
+ * (and matches full catalog selection fields `id`, `project`, `branch`, `sequence` when provided),
+ * even when no trust file is available for signature verification.
  */
 async function checkProofMatchesManifest(
   proofJson: string,
   manifestId: string,
-  expectedReleaseId?: string,
+  expectedSelection?: CatalogSelection,
 ): Promise<string> {
   let parsed: unknown
   try {
@@ -193,8 +208,16 @@ async function checkProofMatchesManifest(
     throw Error('The release proof manifest digest does not match the .scape archive.')
   }
   const id = await recordId('stmt1', raw)
-  if (expectedReleaseId !== undefined && id !== expectedReleaseId) {
-    throw Error('The release proof ID does not match the catalog release.')
+  if (expectedSelection !== undefined) {
+    if (
+      id !== expectedSelection.id ||
+      decoded.manifest !== expectedSelection.manifest ||
+      decoded.project !== expectedSelection.project ||
+      decoded.branch !== expectedSelection.branch ||
+      decoded.sequence !== expectedSelection.sequence
+    ) {
+      throw Error('The release proof does not match the catalog release selection.')
+    }
   }
   return id
 }
@@ -202,7 +225,20 @@ async function checkProofMatchesManifest(
 function serializeLaterProofs(later?: readonly unknown[]): string[] | undefined {
   if (later === undefined) return undefined
   if (!Array.isArray(later)) throw Error('The later proofs must be a list.')
-  return later.map((entry) => serializeJsonInput(entry, 'later release proof', MAX_PROOF))
+  if (later.length > MAX_LATER_PROOFS) {
+    throw Error(`Give at most ${MAX_LATER_PROOFS} proofs of later releases.`)
+  }
+  let totalBytes = 0
+  const out: string[] = []
+  for (const entry of later) {
+    const serialized = serializeJsonInput(entry, 'later release proof', MAX_PROOF)
+    totalBytes += utf8ByteLength(serialized, MAX_PROOF)
+    if (totalBytes > MAX_LATER_TOTAL) {
+      throw Error('The proofs of the later releases exceed the 32 MiB combined limit.')
+    }
+    out.push(serialized)
+  }
+  return out
 }
 
 function createStepSignal(
@@ -238,9 +274,9 @@ async function verifyBytesAndProofs(params: {
   trustSourceWhenSigned?: 'user-trust' | 'node-preview'
   laterJsons?: readonly string[]
   expectedManifest?: string
-  expectedReleaseId?: string
+  expectedSelection?: CatalogSelection
   fallbackTitle?: string
-  now?: Date
+  now: Date
 }): Promise<LoadVerifiedResult> {
   const {
     bytes,
@@ -249,7 +285,7 @@ async function verifyBytesAndProofs(params: {
     trustSourceWhenSigned,
     laterJsons,
     expectedManifest,
-    expectedReleaseId,
+    expectedSelection,
     fallbackTitle,
     now,
   } = params
@@ -261,10 +297,10 @@ async function verifyBytesAndProofs(params: {
       }
       const opened = await openRelease(bytes, proofJson, trustJson, expectedManifest, {
         ...(laterJsons !== undefined ? { later: laterJsons } : {}),
-        ...(now !== undefined ? { now } : {}),
+        now,
       })
-      if (expectedReleaseId !== undefined && opened.release.id !== expectedReleaseId) {
-        return unverifiedFailure('tampered', 'The signed release ID does not match the advertised catalog release.')
+      if (expectedSelection !== undefined && !matchesSelection(expectedSelection, opened)) {
+        return unverifiedFailure('tampered', 'The signed release does not match the advertised catalog selection.')
       }
       const title = extractTitle(opened.item, fallbackTitle)
       const scenes = extractScenes(opened.item.files)
@@ -294,9 +330,13 @@ async function verifyBytesAndProofs(params: {
       }
     }
 
+    if (laterJsons !== undefined && laterJsons.length > 0) {
+      return unverifiedFailure('tampered', 'Later release proofs require a trust file.')
+    }
+
     const item = await unpack(bytes, expectedManifest)
     const releaseId =
-      proofJson !== undefined ? await checkProofMatchesManifest(proofJson, item.id, expectedReleaseId) : undefined
+      proofJson !== undefined ? await checkProofMatchesManifest(proofJson, item.id, expectedSelection) : undefined
     const title = extractTitle(item, fallbackTitle)
     const scenes = extractScenes(item.files)
     const summary: VerificationSummary = {
@@ -326,8 +366,10 @@ async function verifyBytesAndProofs(params: {
  *
  * Security invariants:
  * - Node origins, slugs, and URLs are validated strictly before any network call.
- * - All network reads enforce `redirect: 'error'`, `credentials: 'omit'`, `referrerPolicy: 'no-referrer'`,
- *   strict byte caps (`MAX_BYTES` / `MAX_PROOF`), and timeouts.
+ * - All network reads enforce `redirect: 'error'` (plus `response.redirected` check), `credentials: 'omit'`,
+ *   `referrerPolicy: 'no-referrer'`, strict byte caps (`MAX_BYTES` / `MAX_PROOF`), and timeouts.
+ * - Binds verified node releases against the full catalog selection (`id`, `manifest`, `project`, `branch`,
+ *   `sequence`) via `matchesSelection()`.
  * - Fails CLOSED into `phase: 'tampered'` whenever an advertised `trustUrl` preview fails to download
  *   or whenever SHA-256 manifest, file digest, release record, or cryptographic signature checks fail.
  * - Reports `trustSource` honestly: `'user-trust'`, `'node-preview'`, `'manifest-only'`, or `'unverified'`.
@@ -338,9 +380,11 @@ export async function loadVerifiedScape(
 ): Promise<LoadVerifiedResult> {
   let source: ViewerSource
   let timeoutMs: number
+  let now: Date
   try {
     source = validateViewerSource(rawSource)
     timeoutMs = validateTimeoutMs(options.timeoutMs ?? DEFAULT_TIMEOUT_MS)
+    now = validateNow(options.now)
   } catch (cause) {
     return unverifiedFailure('error', errorMessage(cause, 'Invalid viewer source.'))
   }
@@ -367,7 +411,7 @@ export async function loadVerifiedScape(
       laterJsons,
       expectedManifest: source.expectedManifest,
       fallbackTitle: source.title,
-      now: options.now,
+      now,
     })
   }
 
@@ -403,6 +447,13 @@ export async function loadVerifiedScape(
       }
 
       const { repo, release } = matched
+      const expectedSelection: CatalogSelection = {
+        id: release.id,
+        manifest: release.manifest,
+        project: release.project,
+        branch: release.branch,
+        sequence: release.sequence,
+      }
       const needsPreview = userTrustJson === undefined && release.previewUrl !== undefined
 
       const [pkgResult, proofResult, previewResult] = await Promise.all([
@@ -444,9 +495,9 @@ export async function loadVerifiedScape(
       let proofJson: string
       let trustJson: string | undefined = userTrustJson
       try {
-        proofJson = utf8.decode(proofResult.bytes)
+        proofJson = exactUtf8.decode(proofResult.bytes)
         if (trustJson === undefined && previewResult.bytes !== undefined) {
-          trustJson = utf8.decode(previewResult.bytes)
+          trustJson = exactUtf8.decode(previewResult.bytes)
         }
       } catch {
         return unverifiedFailure('tampered', 'The node returned non-UTF-8 verification JSON.')
@@ -459,9 +510,9 @@ export async function loadVerifiedScape(
         trustSourceWhenSigned: userTrustJson !== undefined ? 'user-trust' : 'node-preview',
         laterJsons,
         expectedManifest: release.manifest,
-        expectedReleaseId: release.id,
+        expectedSelection,
         fallbackTitle: repo.title ?? release.title ?? source.slug,
-        now: options.now,
+        now,
       })
     }
 
@@ -519,9 +570,9 @@ export async function loadVerifiedScape(
     let proofJson: string | undefined
     let trustJson: string | undefined = userTrustJson
     try {
-      if (proofResult.bytes !== undefined) proofJson = utf8.decode(proofResult.bytes)
+      if (proofResult.bytes !== undefined) proofJson = exactUtf8.decode(proofResult.bytes)
       if (trustJson === undefined && trustUrlResult.bytes !== undefined) {
-        trustJson = utf8.decode(trustUrlResult.bytes)
+        trustJson = exactUtf8.decode(trustUrlResult.bytes)
       }
     } catch {
       return unverifiedFailure('tampered', 'The server returned non-UTF-8 verification JSON.')
@@ -535,7 +586,7 @@ export async function loadVerifiedScape(
       laterJsons,
       expectedManifest: source.expectedManifest,
       fallbackTitle: source.title,
-      now: options.now,
+      now,
     })
   } catch (cause) {
     return unverifiedFailure('error', errorMessage(cause, 'Could not load this Scape.'))

@@ -1,7 +1,8 @@
 import { nodeOrigin } from '@xpscapes/protocol/node/address'
 import { MAX_BYTES } from '@xpscapes/scape-core/package'
+import { MAX_LATER_PROOFS } from '@xpscapes/scape-core/proof'
 
-export const DEFAULT_VIEWER_URL = '/viewer.html'
+export const DEFAULT_VIEWER_URL = '/player.html'
 export const DEFAULT_VIEWER_SANDBOX = 'allow-scripts'
 export const DEFAULT_TIMEOUT_MS = 30_000
 export const MIN_TIMEOUT_MS = 1_000
@@ -43,6 +44,7 @@ export interface ViewerState {
   readonly verification?: VerificationSummary
   readonly activeScene?: string
   readonly playing: boolean
+  readonly controlsSupported: boolean
   readonly error?: string
 }
 
@@ -187,7 +189,7 @@ export function validateRemoteUrl(input: string, label = 'URL'): string {
 
 /**
  * Validates the sandboxed iframe `viewerUrl`.
- * Accepts either a clean same-origin root-relative path (such as `/viewer.html`) or a validated
+ * Accepts either a clean same-origin root-relative path (default `/player.html`) or a validated
  * `https://` / loopback `http://` URL. Refuses `javascript:`, `data:`, protocol-relative `//`, and `..`.
  */
 export function validateViewerUrl(input?: string): string {
@@ -277,6 +279,27 @@ export function validateSceneInput(input: string | number): string | number {
   return input
 }
 
+export function validateNow(now?: Date): Date {
+  if (now === undefined) return new Date()
+  if (!(now instanceof Date) || Number.isNaN(now.getTime())) {
+    throw Error('The verification timestamp must be a valid Date.')
+  }
+  return now
+}
+
+function validateLaterList(later: readonly unknown[] | undefined, hasProofAndTrust: boolean): void {
+  if (later === undefined) return
+  if (!Array.isArray(later)) {
+    throw Error('The proofs of later releases must be a list.')
+  }
+  if (later.length > MAX_LATER_PROOFS) {
+    throw Error(`Give at most ${MAX_LATER_PROOFS} proofs of later releases.`)
+  }
+  if (later.length > 0 && !hasProofAndTrust) {
+    throw Error('Later release proofs require both a release proof and a trust file.')
+  }
+}
+
 /**
  * Validates and normalizes a `ViewerSource` before any network or cryptographic work begins.
  */
@@ -298,6 +321,7 @@ export function validateViewerSource(source: ViewerSource): ViewerSource {
       if (source.trust !== undefined && source.proof === undefined) {
         throw Error('A trust record requires a release proof.')
       }
+      validateLaterList(source.later, source.proof !== undefined && source.trust !== undefined)
       return {
         kind: 'bytes',
         bytes: source.bytes,
@@ -314,6 +338,7 @@ export function validateViewerSource(source: ViewerSource): ViewerSource {
       const origin = validateNodeOrigin(source.node)
       const slug = validateSlug(source.slug)
       const releaseId = validateReleaseId(source.releaseId)
+      validateLaterList(source.later, source.trust !== undefined)
       return {
         kind: 'node',
         node: origin,
@@ -330,6 +355,7 @@ export function validateViewerSource(source: ViewerSource): ViewerSource {
       if ((trustUrl !== undefined || source.trust !== undefined) && proofUrl === undefined) {
         throw Error('Signature verification requires proofUrl when trust or trustUrl is provided.')
       }
+      validateLaterList(source.later, proofUrl !== undefined && (trustUrl !== undefined || source.trust !== undefined))
       const expectedManifest = validateManifestDigest(source.expectedManifest)
       const title = validateTitle(source.title)
       return {
@@ -366,6 +392,7 @@ export function validateMountOptions(options: MountViewerOptions = {}): Normaliz
   const scene = options.scene !== undefined ? validateSceneInput(options.scene) : undefined
   const timeoutMs = validateTimeoutMs(options.timeoutMs)
   const title = validateTitle(options.title) ?? 'XP Scapes viewer'
+  const now = options.now !== undefined ? validateNow(options.now) : undefined
   return {
     ...(source !== undefined ? { source } : {}),
     viewerUrl,
@@ -376,7 +403,7 @@ export function validateMountOptions(options: MountViewerOptions = {}): Normaliz
     timeoutMs,
     title,
     ...(options.fetch !== undefined ? { fetch: options.fetch } : {}),
-    ...(options.now !== undefined ? { now: options.now } : {}),
+    ...(now !== undefined ? { now } : {}),
   }
 }
 
@@ -384,5 +411,6 @@ export function createInitialViewerState(): ViewerState {
   return {
     phase: 'idle',
     playing: false,
+    controlsSupported: false,
   }
 }

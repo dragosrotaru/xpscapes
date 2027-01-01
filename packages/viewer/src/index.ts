@@ -12,6 +12,7 @@ export {
   validateManifestDigest,
   validateMountOptions,
   validateNodeOrigin,
+  validateNow,
   validateReleaseId,
   validateRemoteUrl,
   validateSandbox,

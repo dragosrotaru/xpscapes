@@ -12,9 +12,12 @@ import {
 
 export interface ScapeViewerHandle {
   load(source: ViewerSource): Promise<VerificationSummary>
-  setScene(nameOrIndex: string | number): void
-  play(): void
-  pause(): void
+  /** Requests a scene switch. Returns `false` if the viewer is destroyed or the receiver lacks live controls. */
+  setScene(nameOrIndex: string | number): boolean
+  /** Requests playback start. Returns `false` if unavailable or the receiver lacks live controls. */
+  play(): boolean
+  /** Requests playback pause. Returns `false` if unavailable or the receiver lacks live controls. */
+  pause(): boolean
   getState(): ViewerState
   onStateChange(listener: (state: ViewerState) => void): () => void
   destroy(): void
@@ -36,6 +39,14 @@ function createFilePayload(
   return bytes
 }
 
+function safeFileSlug(title?: string): string {
+  const cleaned = (title ?? 'scape')
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+  return cleaned || 'scape'
+}
+
 function badgeDescriptor(state: ViewerState): { label: string; dotColor: string; isAlert: boolean } {
   switch (state.phase) {
     case 'idle':
@@ -47,7 +58,7 @@ function badgeDescriptor(state: ViewerState): { label: string; dotColor: string;
     case 'ready':
     case 'playing': {
       const trust = state.verification?.trustSource
-      if (trust === 'user-trust') return { label: 'Verified', dotColor: '#c1ff00', isAlert: false }
+      if (trust === 'user-trust') return { label: 'Verified with your trust file', dotColor: '#c1ff00', isAlert: false }
       if (trust === 'node-preview') return { label: 'Signed & verified', dotColor: '#c1ff00', isAlert: false }
       return { label: 'Archive verified', dotColor: '#a8aab6', isAlert: false }
     }
@@ -82,6 +93,9 @@ function resolveSceneTarget(input: string | number, scenes: readonly string[]): 
  * - Never mounts or delivers tampered `.scape` bytes to the iframe.
  * - Validates the `xpscapes:ready` handshake (`event.source === iframe.contentWindow`, `event.origin === 'null'`,
  *   and transferred `MessagePort`) before sending `{ type: 'xpscapes:open', ... }`.
+ * - Honors single-use handoff receivers (closes the `MessagePort` on `xpscapes:opened` and reports
+ *   `controlsSupported: false` without fabricating `playing` state) as well as live-control receivers
+ *   that explicitly advertise `controls: true`.
  * - `destroy()` aborts in-flight fetches, clears timers, closes ports, removes all `window` listeners, and
  *   detaches created DOM nodes with zero leaks.
  */
@@ -151,9 +165,12 @@ export function mountScapeViewer(container: HTMLElement, options: MountViewerOpt
   let activeIframe: HTMLIFrameElement | undefined
   let activePort: MessagePort | undefined
   let handshakeOpened = false
+  let controlsSupported = false
   let handshakeTimer: ReturnType<typeof setTimeout> | undefined
   let messageListener: ((event: MessageEvent) => void) | undefined
-  let queuedCommands: OutboundControlMessage[] = []
+  let desiredPlaying: boolean | undefined
+  let pendingSceneInput: string | number | undefined
+  let openSentScene: string | undefined
 
   function clearNotice() {
     if (noticeEl) {
@@ -210,12 +227,26 @@ export function mountScapeViewer(container: HTMLElement, options: MountViewerOpt
   function setState(next: ViewerState) {
     state = next
     updateBadge()
-    for (const listener of listeners) {
-      listener(state)
+    for (const listener of Array.from(listeners)) {
+      try {
+        listener(state)
+      } catch {
+        // Isolate subscriber faults so one failing listener never breaks lifecycle state.
+      }
     }
   }
 
-  function teardownSession() {
+  function closePort() {
+    if (!activePort) return
+    try {
+      activePort.close()
+    } catch {
+      // Ignore close errors on already-closed ports.
+    }
+    activePort = undefined
+  }
+
+  function teardownSession(clearPendingIntent = true) {
     if (fetchAbort) {
       fetchAbort.abort()
       fetchAbort = undefined
@@ -228,45 +259,27 @@ export function mountScapeViewer(container: HTMLElement, options: MountViewerOpt
       win.removeEventListener('message', messageListener)
       messageListener = undefined
     }
-    if (activePort) {
-      try {
-        activePort.close()
-      } catch {
-        // Ignore port close errors on already-closed channels.
-      }
-      activePort = undefined
-    }
+    closePort()
     if (activeIframe) {
       activeIframe.remove()
       activeIframe = undefined
     }
     handshakeOpened = false
-    queuedCommands = []
-  }
-
-  function postControl(message: OutboundControlMessage) {
-    if (destroyed) return
-    if (activePort && handshakeOpened) {
-      try {
-        activePort.postMessage(message)
-      } catch {
-        // Single-use legacy handoff ports close after xpscapes:opened.
-      }
-      return
+    controlsSupported = false
+    openSentScene = undefined
+    if (clearPendingIntent) {
+      desiredPlaying = undefined
+      pendingSceneInput = undefined
     }
-    queuedCommands.push(message)
   }
 
-  function flushQueuedCommands() {
-    if (!activePort || !handshakeOpened || queuedCommands.length === 0) return
-    const pending = queuedCommands
-    queuedCommands = []
-    for (const cmd of pending) {
-      try {
-        activePort.postMessage(cmd)
-      } catch {
-        break
-      }
+  function postLiveControl(message: OutboundControlMessage): boolean {
+    if (destroyed || !activePort || !handshakeOpened || !controlsSupported) return false
+    try {
+      activePort.postMessage(message)
+      return true
+    } catch {
+      return false
     }
   }
 
@@ -279,12 +292,13 @@ export function mountScapeViewer(container: HTMLElement, options: MountViewerOpt
     }
 
     const currentRun = ++runId
-    teardownSession()
+    const preserveIdleIntent = state.phase === 'idle'
+    teardownSession(!preserveIdleIntent)
     clearNotice()
 
     const abort = new AbortController()
     fetchAbort = abort
-    setState({ phase: 'loading', playing: false })
+    setState({ phase: 'loading', playing: false, controlsSupported: false })
 
     const result = await loadVerifiedScape(source, {
       fetch: config.fetch,
@@ -294,7 +308,7 @@ export function mountScapeViewer(container: HTMLElement, options: MountViewerOpt
       onPhase: (nextPhase) => {
         if (destroyed || currentRun !== runId) return
         if (state.phase !== nextPhase) {
-          setState({ phase: nextPhase, playing: false })
+          setState({ phase: nextPhase, playing: false, controlsSupported: false })
         }
       },
     })
@@ -310,6 +324,7 @@ export function mountScapeViewer(container: HTMLElement, options: MountViewerOpt
         phase: result.phase,
         verification: result.summary,
         playing: false,
+        controlsSupported: false,
         error: result.reason,
       })
       renderNotice(
@@ -319,22 +334,26 @@ export function mountScapeViewer(container: HTMLElement, options: MountViewerOpt
       return result.summary
     }
 
+    // Resolve any pre-load scene intent (from pendingSceneInput or initial config.scene) against verified scenes.
+    const requestedScene = pendingSceneInput ?? config.scene
     let initialScene: string | undefined
-    if (config.scene !== undefined) {
+    if (requestedScene !== undefined) {
       try {
-        initialScene = resolveSceneTarget(config.scene, result.summary.scenes)
+        initialScene = resolveSceneTarget(requestedScene, result.summary.scenes)
       } catch {
         initialScene = result.summary.scenes[0]
       }
     } else {
       initialScene = result.summary.scenes[0]
     }
+    pendingSceneInput = undefined
 
     setState({
       phase: 'ready',
       verification: result.summary,
       ...(initialScene !== undefined ? { activeScene: initialScene } : {}),
       playing: false,
+      controlsSupported: false,
     })
 
     // Create strictly sandboxed opaque-origin iframe (`allow-scripts` only, zero `allow-same-origin`).
@@ -360,6 +379,7 @@ export function mountScapeViewer(container: HTMLElement, options: MountViewerOpt
         verification: result.summary,
         ...(state.activeScene !== undefined ? { activeScene: state.activeScene } : {}),
         playing: false,
+        controlsSupported: false,
         error: reason,
       })
       renderNotice('Could not open the viewer.', reason)
@@ -367,7 +387,7 @@ export function mountScapeViewer(container: HTMLElement, options: MountViewerOpt
 
     const onReadyMessage = (event: MessageEvent) => {
       if (destroyed || currentRun !== runId) return
-      const payload = event.data as { type?: unknown } | null | undefined
+      const payload = event.data as { type?: unknown; controls?: unknown } | null | undefined
       if (
         event.source !== iframe.contentWindow ||
         event.origin !== 'null' ||
@@ -382,6 +402,9 @@ export function mountScapeViewer(container: HTMLElement, options: MountViewerOpt
       }
       const port = event.ports[0]
       activePort = port
+      if (payload.controls === true) {
+        controlsSupported = true
+      }
 
       port.addEventListener('message', (reply: MessageEvent) => {
         if (destroyed || currentRun !== runId) return
@@ -390,6 +413,7 @@ export function mountScapeViewer(container: HTMLElement, options: MountViewerOpt
           message?: unknown
           playing?: unknown
           scene?: unknown
+          controls?: unknown
         } | null
         if (!msg || typeof msg !== 'object') return
 
@@ -398,19 +422,61 @@ export function mountScapeViewer(container: HTMLElement, options: MountViewerOpt
             clearTimeout(handshakeTimer)
             handshakeTimer = undefined
           }
+          if (msg.controls === true) {
+            controlsSupported = true
+          }
           handshakeOpened = true
           iframe.style.visibility = 'visible'
-          const nowPlaying = config.autoplay || state.playing
+
+          if (!controlsSupported) {
+            // Standard single-use handoff receiver (handoff.js / viewer-handoff.ts): close port cleanly
+            // and never fabricate playing state or unapplied scene mutations.
+            closePort()
+            desiredPlaying = undefined
+            pendingSceneInput = undefined
+            setState({
+              ...state,
+              phase: 'ready',
+              playing: false,
+              controlsSupported: false,
+            })
+            return
+          }
+
+          // Live-control receiver advertised `controls: true`: keep port open and sync any queued intent.
+          const effectivePlaying = desiredPlaying !== undefined ? desiredPlaying : config.autoplay
+          let nextScene = state.activeScene
+          if (pendingSceneInput !== undefined) {
+            try {
+              nextScene = resolveSceneTarget(pendingSceneInput, state.verification?.scenes ?? [])
+            } catch {
+              // Keep previously resolved scene when deferred index is out of bounds.
+            }
+            pendingSceneInput = undefined
+          }
+
           setState({
             ...state,
-            phase: nowPlaying ? 'playing' : 'ready',
-            playing: nowPlaying,
+            phase: effectivePlaying ? 'playing' : 'ready',
+            playing: effectivePlaying,
+            controlsSupported: true,
+            ...(nextScene !== undefined ? { activeScene: nextScene } : {}),
           })
-          flushQueuedCommands()
+
+          if (nextScene !== undefined && nextScene !== openSentScene) {
+            postLiveControl({ type: 'xpscapes:scene', scene: nextScene })
+          }
+          if (desiredPlaying === true) {
+            postLiveControl({ type: 'xpscapes:play' })
+          } else if (desiredPlaying === false) {
+            postLiveControl({ type: 'xpscapes:pause' })
+          }
+          desiredPlaying = undefined
           return
         }
 
         if (msg.type === 'xpscapes:state') {
+          if (!controlsSupported) return
           const nextPlaying = typeof msg.playing === 'boolean' ? msg.playing : state.playing
           const nextScene =
             typeof msg.scene === 'string' && msg.scene.length > 0
@@ -420,24 +486,26 @@ export function mountScapeViewer(container: HTMLElement, options: MountViewerOpt
             ...state,
             phase: nextPlaying ? 'playing' : 'ready',
             playing: nextPlaying,
+            controlsSupported: true,
             ...(nextScene !== undefined ? { activeScene: nextScene } : {}),
           })
           return
         }
 
         if (msg.type === 'xpscapes:error') {
-          if (handshakeTimer !== undefined) {
-            clearTimeout(handshakeTimer)
-            handshakeTimer = undefined
-          }
           const reason =
             typeof msg.message === 'string' && msg.message.trim()
               ? sanitizeDisplayText(msg.message, 512)
               : 'The sandboxed viewer could not open this Scape.'
+          const savedVerification = state.verification
+          const savedScene = state.activeScene
+          teardownSession()
           setState({
-            ...state,
             phase: 'error',
+            ...(savedVerification !== undefined ? { verification: savedVerification } : {}),
+            ...(savedScene !== undefined ? { activeScene: savedScene } : {}),
             playing: false,
+            controlsSupported: false,
             error: reason,
           })
           renderNotice('Could not open this Scape.', reason)
@@ -448,7 +516,7 @@ export function mountScapeViewer(container: HTMLElement, options: MountViewerOpt
         port.start()
       }
 
-      const fileName = `${(result.summary.title ?? 'scape').toLowerCase().replace(/[^a-z0-9_-]+/g, '-') || 'scape'}.scape`
+      const fileName = `${safeFileSlug(result.summary.title)}.scape`
       const file = createFilePayload(result.bytes, fileName, 'application/octet-stream')
       const proof =
         result.proofJson !== undefined
@@ -462,6 +530,17 @@ export function mountScapeViewer(container: HTMLElement, options: MountViewerOpt
         createFilePayload(text, `later-${index}.proof.json`, 'application/json'),
       )
 
+      let openScene = state.activeScene
+      if (pendingSceneInput !== undefined) {
+        try {
+          openScene = resolveSceneTarget(pendingSceneInput, result.summary.scenes)
+        } catch {
+          // Leave default scene if deferred index is invalid.
+        }
+        pendingSceneInput = undefined
+      }
+      openSentScene = openScene
+
       const openMessage: Record<string, unknown> = {
         type: 'xpscapes:open',
         file,
@@ -472,25 +551,25 @@ export function mountScapeViewer(container: HTMLElement, options: MountViewerOpt
         openMessage.trust = trust
         if (later && later.length > 0) openMessage.later = later
       }
-      if (state.activeScene !== undefined) {
-        openMessage.scene = state.activeScene
-      }
-      if (config.autoplay) {
-        openMessage.autoplay = true
+      if (controlsSupported) {
+        if (openScene !== undefined) openMessage.scene = openScene
+        const wantAutoplay = desiredPlaying !== undefined ? desiredPlaying : config.autoplay
+        if (wantAutoplay) openMessage.autoplay = true
       }
 
       try {
         port.postMessage(openMessage)
       } catch {
-        if (handshakeTimer !== undefined) {
-          clearTimeout(handshakeTimer)
-          handshakeTimer = undefined
-        }
         const reason = 'Could not transfer verified bytes to the sandboxed viewer.'
+        const savedVerification = state.verification
+        const savedScene = state.activeScene
+        teardownSession()
         setState({
-          ...state,
           phase: 'error',
+          ...(savedVerification !== undefined ? { verification: savedVerification } : {}),
+          ...(savedScene !== undefined ? { activeScene: savedScene } : {}),
           playing: false,
+          controlsSupported: false,
           error: reason,
         })
         renderNotice('Could not open this Scape.', reason)
@@ -506,27 +585,54 @@ export function mountScapeViewer(container: HTMLElement, options: MountViewerOpt
     return result.summary
   }
 
-  function setScene(nameOrIndex: string | number) {
-    if (destroyed) return
-    const scenes = state.verification?.scenes ?? []
-    const resolved = resolveSceneTarget(nameOrIndex, scenes)
-    setState({ ...state, activeScene: resolved })
-    postControl({ type: 'xpscapes:scene', scene: resolved })
+  function setScene(nameOrIndex: string | number): boolean {
+    if (destroyed) return false
+    const valid = validateSceneInput(nameOrIndex)
+
+    if (handshakeOpened) {
+      if (!controlsSupported) return false
+      const resolved = resolveSceneTarget(valid, state.verification?.scenes ?? [])
+      const sent = postLiveControl({ type: 'xpscapes:scene', scene: resolved })
+      if (!sent) return false
+      setState({ ...state, activeScene: resolved })
+      return true
+    }
+
+    // Before handshake completes: defer numeric resolution if scenes are not yet verified.
+    if (state.verification) {
+      const resolved = resolveSceneTarget(valid, state.verification.scenes)
+      pendingSceneInput = resolved
+      setState({ ...state, activeScene: resolved })
+    } else {
+      pendingSceneInput = valid
+    }
+    return true
   }
 
-  function play() {
-    if (destroyed) return
-    if (state.phase === 'tampered' || state.phase === 'error') return
-    const nextPhase = state.phase === 'ready' || state.phase === 'playing' ? 'playing' : state.phase
-    setState({ ...state, phase: nextPhase, playing: true })
-    postControl({ type: 'xpscapes:play' })
+  function play(): boolean {
+    if (destroyed || state.phase === 'tampered' || state.phase === 'error') return false
+    if (handshakeOpened) {
+      if (!controlsSupported) return false
+      const sent = postLiveControl({ type: 'xpscapes:play' })
+      if (!sent) return false
+      setState({ ...state, phase: 'playing', playing: true })
+      return true
+    }
+    desiredPlaying = true
+    return true
   }
 
-  function pause() {
-    if (destroyed) return
-    const nextPhase = state.phase === 'playing' ? 'ready' : state.phase
-    setState({ ...state, phase: nextPhase, playing: false })
-    postControl({ type: 'xpscapes:pause' })
+  function pause(): boolean {
+    if (destroyed || state.phase === 'tampered' || state.phase === 'error') return false
+    if (handshakeOpened) {
+      if (!controlsSupported) return false
+      const sent = postLiveControl({ type: 'xpscapes:pause' })
+      if (!sent) return false
+      setState({ ...state, phase: 'ready', playing: false })
+      return true
+    }
+    desiredPlaying = false
+    return true
   }
 
   function getState(): ViewerState {

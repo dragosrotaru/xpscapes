@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest'
+import { MAX_LATER_PROOFS } from '@xpscapes/scape-core/proof'
 import {
   DEFAULT_VIEWER_SANDBOX,
   DEFAULT_VIEWER_URL,
   validateManifestDigest,
   validateMountOptions,
   validateNodeOrigin,
+  validateNow,
   validateReleaseId,
   validateRemoteUrl,
   validateSandbox,
@@ -107,26 +109,27 @@ describe('embed config validation and sanitization', () => {
     }
   })
 
-  it('validates viewerUrl for clean same-origin paths and trusted origins only', () => {
-    expect(validateViewerUrl()).toBe(DEFAULT_VIEWER_URL)
+  it('defaults viewerUrl to /player.html and accepts only clean same-origin paths or trusted origins', () => {
+    expect(DEFAULT_VIEWER_URL).toBe('/player.html')
+    expect(validateViewerUrl()).toBe('/player.html')
     expect(validateViewerUrl('/viewer.html')).toBe('/viewer.html')
     expect(validateViewerUrl('/player.html')).toBe('/player.html')
-    expect(validateViewerUrl('/embed/viewer.html?v=2')).toBe('/embed/viewer.html?v=2')
-    expect(validateViewerUrl('https://xpscapes.com/viewer.html')).toBe('https://xpscapes.com/viewer.html')
+    expect(validateViewerUrl('/embed/player.html?v=2')).toBe('/embed/player.html?v=2')
+    expect(validateViewerUrl('https://xpscapes.com/player.html')).toBe('https://xpscapes.com/player.html')
     expect(validateViewerUrl('http://127.0.0.1:4191/viewer.html')).toBe('http://127.0.0.1:4191/viewer.html')
 
     const badViewerUrls = [
       '',
-      '//evil.example.com/viewer.html',
+      '//evil.example.com/player.html',
       'javascript:alert(1)',
       'data:text/html,<script>alert(1)</script>',
-      'http://evil.example.com/viewer.html',
+      'http://evil.example.com/player.html',
       '/../secret.html',
-      '/embed/../viewer.html',
-      '/%2e%2e/viewer.html',
-      'relative/viewer.html',
-      '/\\evil.example.com/viewer.html',
-      '/viewer.html\u0000',
+      '/embed/../player.html',
+      '/%2e%2e/player.html',
+      'relative/player.html',
+      '/\\evil.example.com/player.html',
+      '/player.html\u0000',
     ]
     for (const candidate of badViewerUrls) {
       expect(() => validateViewerUrl(candidate), `should reject ${JSON.stringify(candidate)}`).toThrow()
@@ -144,7 +147,7 @@ describe('embed config validation and sanitization', () => {
     expect(() => validateSandbox('')).toThrow()
   })
 
-  it('validates digests, release IDs, scenes, titles, timeouts, and source configs', () => {
+  it('validates digests, release IDs, scenes, titles, timestamps, later proof limits, and source configs', () => {
     const validSha = 'sha256:' + '0'.repeat(64)
     const validStmt = 'stmt1:' + 'f'.repeat(64)
     expect(validateManifestDigest(validSha)).toBe(validSha)
@@ -166,10 +169,34 @@ describe('embed config validation and sanitization', () => {
     expect(() => validateTimeoutMs(100)).toThrow()
     expect(() => validateTimeoutMs(999_999)).toThrow()
 
+    expect(validateNow()).toBeInstanceOf(Date)
+    expect(() => validateNow(new Date('not-a-date'))).toThrow(/valid Date/)
+    expect(() => validateMountOptions({ now: new Date('invalid') })).toThrow(/valid Date/)
+
     expect(() => validateViewerSource({ kind: 'bytes', bytes: new Uint8Array(0) })).toThrow(/empty/)
     expect(() => validateViewerSource({ kind: 'bytes', bytes: new Uint8Array([1, 2, 3]), trust: '{}' })).toThrow(
       /proof/,
     )
+    expect(() => validateViewerSource({ kind: 'bytes', bytes: new Uint8Array([1, 2, 3]), later: ['{}'] })).toThrow(
+      /Later release proofs require/,
+    )
+    expect(() =>
+      validateViewerSource({
+        kind: 'bytes',
+        bytes: new Uint8Array([1, 2, 3]),
+        proof: '{}',
+        trust: '{}',
+        later: Array.from({ length: MAX_LATER_PROOFS + 1 }, () => '{}'),
+      }),
+    ).toThrow(/at most/)
+    expect(() =>
+      validateViewerSource({
+        kind: 'node',
+        node: 'https://ulysses.xpscapes.net',
+        slug: 'first-light',
+        later: ['{}'],
+      }),
+    ).toThrow(/Later release proofs require/)
     expect(() =>
       validateViewerSource({
         kind: 'url',
@@ -177,13 +204,21 @@ describe('embed config validation and sanitization', () => {
         trustUrl: 'https://ulysses.xpscapes.net/a.trust.json',
       }),
     ).toThrow(/proofUrl/)
+    expect(() =>
+      validateViewerSource({
+        kind: 'url',
+        scapeUrl: 'https://ulysses.xpscapes.net/a.scape',
+        proofUrl: 'https://ulysses.xpscapes.net/a.proof.json',
+        later: ['{}'],
+      }),
+    ).toThrow(/Later release proofs require/)
 
     const normalized = validateMountOptions({
       source: { kind: 'node', node: 'https://ULYSSES.XPSCAPES.NET/', slug: 'first-light' },
       autoplay: true,
       showBadge: false,
     })
-    expect(normalized.viewerUrl).toBe('/viewer.html')
+    expect(normalized.viewerUrl).toBe('/player.html')
     expect(normalized.sandbox).toBe('allow-scripts')
     expect(normalized.autoplay).toBe(true)
     expect(normalized.showBadge).toBe(false)

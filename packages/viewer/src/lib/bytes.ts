@@ -2,16 +2,21 @@ const encoder = new TextEncoder()
 const UNSAFE_DISPLAY_CHARS = /[\p{Cc}\p{Bidi_Control}]/gu
 
 /**
- * Ensures a `Uint8Array` is backed by a standard `ArrayBuffer` (copying if backed by a
- * `SharedArrayBuffer` or slicing view boundaries cleanly) so WebCrypto and `unpack()` accept it.
+ * Always copies a caller-supplied `Uint8Array` into a fresh `ArrayBuffer`-backed buffer so later
+ * mutations to the caller's view cannot race with verification or sandboxed iframe transfer.
  */
 export function toArrayBufferBytes(input: Uint8Array): Uint8Array<ArrayBuffer> {
-  if (input.buffer instanceof ArrayBuffer && input.byteOffset === 0 && input.byteLength === input.buffer.byteLength) {
-    return input as Uint8Array<ArrayBuffer>
-  }
   const copy = new Uint8Array(new ArrayBuffer(input.byteLength))
   copy.set(input)
   return copy
+}
+
+/**
+ * Returns the UTF-8 byte length of `text`, short-circuiting when UTF-16 code units already exceed `limit`.
+ */
+export function utf8ByteLength(text: string, limit?: number): number {
+  if (limit !== undefined && text.length > limit) return text.length
+  return encoder.encode(text).byteLength
 }
 
 /**
@@ -31,7 +36,7 @@ export function serializeJsonInput(value: unknown, label: string, maxBytes: numb
     throw Error(`The ${label} must be a JSON string or object.`)
   }
   if (!text.length) throw Error(`The ${label} is empty.`)
-  if (text.length > maxBytes || encoder.encode(text).byteLength > maxBytes) {
+  if (utf8ByteLength(text, maxBytes) > maxBytes) {
     throw Error(`The ${label} exceeds the ${maxBytes}-byte limit.`)
   }
   return text

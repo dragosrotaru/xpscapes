@@ -19,6 +19,112 @@ function toBytes(text: string): Uint8Array<ArrayBuffer> {
   return out
 }
 
+class MockDomNode {
+  readonly tagName: string
+  readonly attrs = new Map<string, string>()
+  readonly style: Record<string, string> = {}
+  readonly children: MockDomNode[] = []
+  readonly ownerDocument: MockDomDoc
+  parent: MockDomNode | null = null
+  textContent = ''
+  className = ''
+  title = ''
+  src = ''
+  readonly contentWindow: object | null
+
+  constructor(tag: string, doc: MockDomDoc) {
+    this.tagName = tag.toLowerCase()
+    this.ownerDocument = doc
+    this.contentWindow = this.tagName === 'iframe' ? { frame: true } : null
+  }
+
+  setAttribute(k: string, v: string) {
+    this.attrs.set(k.toLowerCase(), v)
+  }
+
+  getAttribute(k: string): string | null {
+    return this.attrs.get(k.toLowerCase()) ?? null
+  }
+
+  removeAttribute(k: string) {
+    this.attrs.delete(k.toLowerCase())
+  }
+
+  append(...nodes: MockDomNode[]) {
+    for (const n of nodes) {
+      n.parent = this
+      this.children.push(n)
+    }
+  }
+
+  remove() {
+    if (!this.parent) return
+    const i = this.parent.children.indexOf(this)
+    if (i >= 0) this.parent.children.splice(i, 1)
+    this.parent = null
+  }
+
+  findAll(predicate: (n: MockDomNode) => boolean): MockDomNode[] {
+    const out: MockDomNode[] = []
+    for (const child of this.children) {
+      if (predicate(child)) out.push(child)
+      out.push(...child.findAll(predicate))
+    }
+    return out
+  }
+}
+
+class MockDomWindow {
+  readonly listeners = new Map<string, Set<(...args: unknown[]) => void>>()
+  addEventListener(type: string, fn: (...args: unknown[]) => void) {
+    const s = this.listeners.get(type) ?? new Set()
+    s.add(fn)
+    this.listeners.set(type, s)
+  }
+  removeEventListener(type: string, fn: (...args: unknown[]) => void) {
+    this.listeners.get(type)?.delete(fn)
+  }
+}
+
+class MockDomDoc {
+  readonly defaultView = new MockDomWindow()
+  createElement(tag: string) {
+    return new MockDomNode(tag, this)
+  }
+}
+
+function createHarnessElement() {
+  const doc = new MockDomDoc()
+  const shadowRoot = new MockDomNode('shadow-root', doc)
+  const attrs = new Map<string, string>()
+  const dispatched: Array<{ type: string; detail: unknown }> = []
+
+  const el = new XpScapesViewerElement()
+  Object.assign(el, {
+    ownerDocument: doc,
+    shadowRoot: null,
+    attachShadow() {
+      Object.defineProperty(el, 'shadowRoot', { value: shadowRoot, configurable: true })
+      return shadowRoot
+    },
+    getAttribute(name: string) {
+      return attrs.get(name) ?? null
+    },
+    setAttribute(name: string, value: string) {
+      attrs.set(name, value)
+    },
+    removeAttribute(name: string) {
+      attrs.delete(name)
+    },
+    dispatchEvent(ev: CustomEvent) {
+      dispatched.push({ type: ev.type, detail: ev.detail })
+      return true
+    },
+  })
+
+  return { doc, shadowRoot, attrs, dispatched, el }
+}
+
 describe('<xpscapes-viewer> Web Component', () => {
   it('is SSR-safe in Node environments where HTMLElement and customElements are undefined', () => {
     expect(typeof HTMLElement).toBe('undefined')
@@ -77,99 +183,8 @@ describe('<xpscapes-viewer> Web Component', () => {
     expect(parseViewerElementAttributes({}).source).toBeUndefined()
   })
 
-  it('mounts Shadow DOM, reflects verification attributes, dispatches typed CustomEvents, and cleans up on disconnect', async () => {
-    class MockDomNode {
-      readonly tagName: string
-      readonly attrs = new Map<string, string>()
-      readonly style: Record<string, string> = {}
-      readonly children: MockDomNode[] = []
-      readonly ownerDocument: MockDomDoc
-      parent: MockDomNode | null = null
-      textContent = ''
-      className = ''
-      title = ''
-      src = ''
-      readonly contentWindow: object | null
-
-      constructor(tag: string, doc: MockDomDoc) {
-        this.tagName = tag.toLowerCase()
-        this.ownerDocument = doc
-        this.contentWindow = this.tagName === 'iframe' ? { frame: true } : null
-      }
-
-      setAttribute(k: string, v: string) {
-        this.attrs.set(k.toLowerCase(), v)
-      }
-
-      getAttribute(k: string): string | null {
-        return this.attrs.get(k.toLowerCase()) ?? null
-      }
-
-      removeAttribute(k: string) {
-        this.attrs.delete(k.toLowerCase())
-      }
-
-      append(...nodes: MockDomNode[]) {
-        for (const n of nodes) {
-          n.parent = this
-          this.children.push(n)
-        }
-      }
-
-      remove() {
-        if (!this.parent) return
-        const i = this.parent.children.indexOf(this)
-        if (i >= 0) this.parent.children.splice(i, 1)
-        this.parent = null
-      }
-    }
-
-    class MockDomWindow {
-      readonly listeners = new Map<string, Set<(...args: unknown[]) => void>>()
-      addEventListener(type: string, fn: (...args: unknown[]) => void) {
-        const s = this.listeners.get(type) ?? new Set()
-        s.add(fn)
-        this.listeners.set(type, s)
-      }
-      removeEventListener(type: string, fn: (...args: unknown[]) => void) {
-        this.listeners.get(type)?.delete(fn)
-      }
-    }
-
-    class MockDomDoc {
-      readonly defaultView = new MockDomWindow()
-      createElement(tag: string) {
-        return new MockDomNode(tag, this)
-      }
-    }
-
-    const doc = new MockDomDoc()
-    const shadowRoot = new MockDomNode('shadow-root', doc)
-    const attrs = new Map<string, string>()
-    const dispatched: Array<{ type: string; detail: unknown }> = []
-
-    const el = new XpScapesViewerElement()
-    Object.assign(el, {
-      ownerDocument: doc,
-      shadowRoot: null,
-      attachShadow() {
-        Object.defineProperty(el, 'shadowRoot', { value: shadowRoot, configurable: true })
-        return shadowRoot
-      },
-      getAttribute(name: string) {
-        return attrs.get(name) ?? null
-      },
-      setAttribute(name: string, value: string) {
-        attrs.set(name, value)
-      },
-      removeAttribute(name: string) {
-        attrs.delete(name)
-      },
-      dispatchEvent(ev: CustomEvent) {
-        dispatched.push({ type: ev.type, detail: ev.detail })
-        return true
-      },
-    })
+  it('mounts Shadow DOM, reflects verification attributes, dispatches typed CustomEvents, and preserves iframe when clearing scene', async () => {
+    const { doc, shadowRoot, attrs, dispatched, el } = createHarnessElement()
 
     const scape = await pack(
       new Map([
@@ -196,9 +211,16 @@ describe('<xpscapes-viewer> Web Component', () => {
     const stateEvents = dispatched.filter((e) => e.type === 'xpscapes:state')
     expect(stateEvents.some((e) => (e.detail as ViewerState).phase === 'ready')).toBe(true)
 
-    // Attribute change on scene updates active scene without remounting.
+    // Attribute change on scene updates active scene without remounting, and removing scene does NOT tear down the iframe.
     el.attributeChangedCallback('scene', null, 'scene/beta')
     expect(el.getState().activeScene).toBe('scene/beta')
+    const iframeBefore = shadowRoot.findAll((n) => n.tagName === 'iframe')[0]
+    el.attributeChangedCallback('scene', 'scene/beta', null)
+    expect(shadowRoot.findAll((n) => n.tagName === 'iframe')[0]).toBe(iframeBefore)
+
+    // Reloading the same verified Scape emits xpscapes:verified again because keys reset on load().
+    await el.load({ kind: 'bytes', bytes: scape.data })
+    expect(dispatched.filter((e) => e.type === 'xpscapes:verified').length).toBe(2)
 
     // Tampered archive emits xpscapes:error and updates reflected attributes.
     const tampered = new Uint8Array(scape.data)
@@ -214,5 +236,59 @@ describe('<xpscapes-viewer> Web Component', () => {
     // Disconnect tears down window listeners cleanly.
     el.disconnectedCallback()
     expect(doc.defaultView.listeners.get('message')?.size ?? 0).toBe(0)
+  })
+
+  it('batches multi-attribute updates via microtask without spurious errors, preserves detached load(), and handles invalid viewer-url safely', async () => {
+    const scape = await pack(
+      new Map([
+        ['scape.pal', toBytes('(scape "Batch Test" :language 2)')],
+        ['content/picture.pal', toBytes('(rings)')],
+      ]),
+    )
+
+    // 1. Multi-attribute batching: setting src + trust + proof in one tick fetches once with zero spurious error.
+    const { attrs, dispatched, el } = createHarnessElement()
+    let fetchCalls = 0
+    el.fetch = async (input) => {
+      fetchCalls++
+      const url = typeof input === 'string' ? input : input.toString()
+      if (url.endsWith('.scape')) return new Response(scape.data, { status: 200 })
+      return new Response('not found', { status: 404 })
+    }
+    el.connectedCallback()
+    attrs.set('src', 'https://cdn.example.org/demo.scape')
+    el.attributeChangedCallback('src', null, 'https://cdn.example.org/demo.scape')
+    attrs.set('trust', 'https://cdn.example.org/demo.trust.json')
+    el.attributeChangedCallback('trust', null, 'https://cdn.example.org/demo.trust.json')
+    attrs.set('proof', 'https://cdn.example.org/demo.proof.json')
+    el.attributeChangedCallback('proof', null, 'https://cdn.example.org/demo.proof.json')
+
+    // Wait for batched microtask + fetch completion.
+    await new Promise((r) => setTimeout(r, 20))
+    // One batched mount fetches scape + proof + trust = 3 calls (zero intermediate src-only or trust-without-proof mount!).
+    expect(fetchCalls).toBe(3)
+    expect(
+      dispatched.some(
+        (e) => e.type === 'xpscapes:error' && String((e.detail as ViewerErrorEventDetail).reason).includes('proofUrl'),
+      ),
+    ).toBe(false)
+    el.disconnectedCallback()
+
+    // 2. Detached load() preserved across connectedCallback() when no declarative source is set.
+    const detached = createHarnessElement()
+    const preResult = await detached.el.load({ kind: 'bytes', bytes: scape.data })
+    expect(preResult.verified).toBe(true)
+    const iframeBeforeConnect = detached.shadowRoot.findAll((n) => n.tagName === 'iframe')[0]
+    detached.el.connectedCallback()
+    expect(detached.shadowRoot.findAll((n) => n.tagName === 'iframe')[0]).toBe(iframeBeforeConnect)
+    detached.el.disconnectedCallback()
+
+    // 3. Invalid viewer-url during imperative load() emits xpscapes:error instead of throwing uncaught.
+    const badAttr = createHarnessElement()
+    badAttr.attrs.set('viewer-url', 'javascript:alert(1)')
+    const badRes = await badAttr.el.load({ kind: 'bytes', bytes: scape.data })
+    expect(badRes.verified).toBe(false)
+    expect(badAttr.attrs.get('data-phase')).toBe('error')
+    expect(badAttr.dispatched.some((e) => e.type === 'xpscapes:error')).toBe(true)
   })
 })

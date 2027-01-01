@@ -132,6 +132,8 @@ export class XpScapesViewerElement extends BaseHTMLElement {
   #unsubscribe?: () => void
   #stage?: HTMLElement
   #connected = false
+  #remountPending = false
+  #remountToken = 0
   #lastVerifiedKey?: string
   #lastErrorKey?: string
   #customFetch?: typeof fetch
@@ -147,46 +149,61 @@ export class XpScapesViewerElement extends BaseHTMLElement {
   connectedCallback(): void {
     this.#connected = true
     this.#ensureShadowStage()
+    const parsed = this.#readAttributes()
+    // Preserve an imperative load started before connecting when no declarative source attributes are set.
+    if (this.#handle && parsed.source === undefined) {
+      return
+    }
     this.#remount()
   }
 
   disconnectedCallback(): void {
     this.#connected = false
+    this.#remountPending = false
+    this.#remountToken++
     this.#teardown()
   }
 
   attributeChangedCallback(name: string, oldValue: string | null, newValue: string | null): void {
     if (!this.#connected || oldValue === newValue) return
-    if (name === 'scene' && this.#handle && newValue && newValue.trim()) {
+    if (name === 'scene') {
+      const trimmed = newValue?.trim()
+      if (!trimmed || !this.#handle) return
       try {
-        this.#handle.setScene(newValue.trim())
+        this.#handle.setScene(trimmed)
       } catch (cause) {
         const reason = cause instanceof Error ? cause.message : 'Invalid scene.'
         emitCustomEvent<ViewerErrorEventDetail>(this, 'xpscapes:error', { phase: 'error', reason })
       }
       return
     }
-    this.#remount()
+    this.#scheduleRemount()
   }
 
   async load(source: ViewerSource): Promise<VerificationSummary> {
+    this.#lastVerifiedKey = undefined
+    this.#lastErrorKey = undefined
     if (!this.#handle) {
       this.#ensureShadowStage()
-      this.#mountWithoutSource()
+      const mounted = this.#mountWithoutSource()
+      if (!mounted) {
+        const reason = 'Could not mount viewer with the current element attributes.'
+        return { verified: false, trustSource: 'unverified', scenes: [], reason }
+      }
     }
     return this.#handle!.load(source)
   }
 
-  setScene(nameOrIndex: string | number): void {
-    this.#handle?.setScene(nameOrIndex)
+  setScene(nameOrIndex: string | number): boolean {
+    return this.#handle?.setScene(nameOrIndex) ?? false
   }
 
-  play(): void {
-    this.#handle?.play()
+  play(): boolean {
+    return this.#handle?.play() ?? false
   }
 
-  pause(): void {
-    this.#handle?.pause()
+  pause(): boolean {
+    return this.#handle?.pause() ?? false
   }
 
   getState(): ViewerState {
@@ -220,7 +237,20 @@ export class XpScapesViewerElement extends BaseHTMLElement {
     this.#handle = undefined
   }
 
+  #reportAttributeError(cause: unknown): void {
+    const reason = cause instanceof Error ? cause.message : 'Invalid viewer attributes.'
+    this.setAttribute('data-phase', 'error')
+    this.setAttribute('data-verified', 'false')
+    this.removeAttribute('data-trust-source')
+    emitCustomEvent<ViewerErrorEventDetail>(this, 'xpscapes:error', { phase: 'error', reason })
+  }
+
   #reflectState(state: ViewerState): void {
+    if (state.phase === 'loading') {
+      this.#lastVerifiedKey = undefined
+      this.#lastErrorKey = undefined
+    }
+
     this.setAttribute('data-phase', state.phase)
     this.setAttribute('data-verified', state.verification?.verified ? 'true' : 'false')
     if (state.verification?.trustSource) {
@@ -265,15 +295,32 @@ export class XpScapesViewerElement extends BaseHTMLElement {
     })
   }
 
-  #mountWithoutSource(): void {
+  #mountWithoutSource(): boolean {
     const parsed = this.#readAttributes()
-    const viewerUrl = parsed.viewerUrl !== undefined ? validateViewerUrl(parsed.viewerUrl) : undefined
-    this.#mountWithOptions({
-      ...(viewerUrl !== undefined ? { viewerUrl } : {}),
-      ...(parsed.scene !== undefined ? { scene: parsed.scene } : {}),
-      autoplay: parsed.autoplay,
-      showBadge: parsed.showBadge,
-      ...(this.#customFetch !== undefined ? { fetch: this.#customFetch } : {}),
+    try {
+      const viewerUrl = parsed.viewerUrl !== undefined ? validateViewerUrl(parsed.viewerUrl) : undefined
+      this.#mountWithOptions({
+        ...(viewerUrl !== undefined ? { viewerUrl } : {}),
+        ...(parsed.scene !== undefined ? { scene: parsed.scene } : {}),
+        autoplay: parsed.autoplay,
+        showBadge: parsed.showBadge,
+        ...(this.#customFetch !== undefined ? { fetch: this.#customFetch } : {}),
+      })
+      return true
+    } catch (cause) {
+      this.#reportAttributeError(cause)
+      return false
+    }
+  }
+
+  #scheduleRemount(): void {
+    if (this.#remountPending) return
+    this.#remountPending = true
+    const token = ++this.#remountToken
+    queueMicrotask(() => {
+      if (!this.#connected || token !== this.#remountToken) return
+      this.#remountPending = false
+      this.#remount()
     })
   }
 
@@ -292,24 +339,25 @@ export class XpScapesViewerElement extends BaseHTMLElement {
         void this.#handle!.load(parsed.source)
       }
     } catch (cause) {
-      const reason = cause instanceof Error ? cause.message : 'Invalid viewer attributes.'
-      this.setAttribute('data-phase', 'error')
-      this.setAttribute('data-verified', 'false')
-      emitCustomEvent<ViewerErrorEventDetail>(this, 'xpscapes:error', { phase: 'error', reason })
+      this.#reportAttributeError(cause)
     }
   }
 }
 
 /**
- * Registers `<xpscapes-viewer>` with `customElements` when running in a browser environment.
- * Returns `true` if registered (or already registered), `false` during SSR.
+ * Registers `<xpscapes-viewer>` (or a custom tag name via a clean subclass) with `customElements`
+ * when running in a browser environment. Returns `true` if registered (or already registered), `false` during SSR.
  */
 export function defineXpScapesViewer(tagName = VIEWER_ELEMENT_TAG): boolean {
   if (typeof customElements === 'undefined' || typeof HTMLElement === 'undefined') {
     return false
   }
   if (!customElements.get(tagName)) {
-    customElements.define(tagName, XpScapesViewerElement)
+    const ctor =
+      tagName === VIEWER_ELEMENT_TAG
+        ? XpScapesViewerElement
+        : class CustomXpScapesViewerElement extends XpScapesViewerElement {}
+    customElements.define(tagName, ctor)
   }
   return true
 }
