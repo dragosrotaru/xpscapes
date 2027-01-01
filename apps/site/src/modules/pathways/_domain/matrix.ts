@@ -1,6 +1,6 @@
 /**
- * Pure domain model for the 3 Clear Pathways and the 5-Pillar × 4-Channel
- * Distribution Matrix of XP Scapes. Zero I/O or UI imports.
+ * Pure domain model for the 4 XP Scapes UX Surfaces and the 5-Pillar × 4-Channel
+ * Distribution Matrix. Zero I/O or UI imports.
  */
 
 export type ChannelId = 'web' | 'app' | 'cli' | 'packages'
@@ -36,27 +36,27 @@ export interface CodeSnippetSpec {
 export const CHANNELS: readonly ChannelMeta[] = [
   {
     id: 'web',
-    label: 'Web (xpscapes.com)',
-    shortLabel: 'Web',
-    audience: 'Anyone, zero downloads',
+    label: 'Website (xpscapes.com)',
+    shortLabel: 'Website',
+    audience: 'TypeScript · Zero downloads',
   },
   {
     id: 'app',
-    label: 'Unified App (TS & Rust)',
-    shortLabel: 'Unified App',
-    audience: 'Artists, musicians & desktop',
+    label: 'XP Scapes App (TS & Rust)',
+    shortLabel: 'XP Scapes App',
+    audience: 'TypeScript & Rust versions',
   },
   {
     id: 'cli',
-    label: 'CLI (xpscapes)',
+    label: 'CLI (xpscapes / xpscapes-rs)',
     shortLabel: 'CLI',
-    audience: 'Terminal, CI & headless hosts',
+    audience: 'Terminal, CI & standalone Node',
   },
   {
     id: 'packages',
     label: 'Code Packages (npm + Cargo)',
     shortLabel: 'Code Packages',
-    audience: 'Websites, apps & plugins',
+    audience: '@xpscapes/* & xpscapes-*',
   },
 ] as const
 
@@ -128,8 +128,8 @@ export const PILLARS: readonly PillarEntry[] = [
     rustPackages: ['xpscapes-node'],
     channels: {
       web: 'Connects automatically to Ulysses and Odysseus, or any custom node URL.',
-      app: 'Built-in Local Node on your laptop with one toggle — or connect to any peer.',
-      cli: 'xpscapes node start, xpscapes node status, and xpscapes publish.',
+      app: 'Embedded inside the XP Scapes App with one toggle — or connect to any peer or standalone node.',
+      cli: 'Run independently with xpscapes node start, xpscapes-rs node start, and xpscapes publish.',
       packages: 'Embed or deploy custom nodes, mirrors, and curated venue servers.',
     },
   },
@@ -174,7 +174,7 @@ xpscapes-rs verify ./first-light.scape --proof ./first-light.proof.json --trust 
 xpscapes node start --port 4192
 xpscapes node status --url https://ulysses.xpscapes.net
 
-# Rust Edition
+# Rust version
 xpscapes-rs node start --port 4192`,
   },
 ] as const

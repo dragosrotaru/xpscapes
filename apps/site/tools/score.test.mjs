@@ -40,6 +40,7 @@ test('an authored opening scene travels as playable Pal and keeps the exact stor
   const live = await performanceOf(data)
   t.after(() => live.close())
   equal(live.hasIntro, true)
+  equal(live.original.story.scenes[0].title, 'Escape Reality')
   equal(live.patrol.length, 12)
   equal(new Set(live.patrol).size, 12)
   deepEqual(live.passengers, ['Freedom', 'Expression', 'Humanity', 'Creativity', 'Security', 'Sovereignty'])

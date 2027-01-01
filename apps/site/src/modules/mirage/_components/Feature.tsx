@@ -8,7 +8,6 @@ import { importDraft, linkFor, fromLink } from '../../author/_services/transfer'
 import { loadSiteFile } from '../../../lib/site-file'
 import { offlinePage } from '../../author/_services/page'
 import { stage, type Session } from '../_services/stage'
-import { RedPill } from './RedPill'
 import styles from './Feature.module.css'
 
 type Control = Session['controls'][number]
@@ -49,7 +48,6 @@ export function Feature({
   const first = useRef(false)
   const accept = useRef(false)
   const [aboard, board] = useState(-1)
-  const [entering, enter] = useState(false)
   const [caption, say] = useState<number>()
   const [playing, setPlaying] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -172,7 +170,6 @@ export function Feature({
   function clearIntro() {
     first.current = false
     accept.current = false
-    enter(false)
     say(undefined)
   }
   function stop() {
@@ -189,7 +186,6 @@ export function Feature({
       if (openingScene && session.hasIntro) {
         first.current = true
         accept.current = advanceAfter
-        enter(advanceAfter)
         await session.play({
           caption: say,
           finish() {
@@ -247,7 +243,6 @@ export function Feature({
     if (openingScene && session?.hasIntro) {
       if (first.current) {
         accept.current = true
-        enter(true)
       } else void toggle(true)
       return
     }
@@ -320,7 +315,7 @@ export function Feature({
   )
   const last = index === story.scenes.length - 1
   const finale = guided && last
-  const cta = last ? 'Pass it on' : guided ? ['Take the red pill', 'Build your ark', 'Set sail'][index] : 'Next scene'
+  const cta = last ? 'Pass it on' : guided ? ['Learn More', 'Build your ark', 'Set sail'][index] : 'Next scene'
   const headingText = scene.title.trim()
   return (
     <section className={styles.stage} data-frozen={still} aria-label="A live Scape">
@@ -493,24 +488,14 @@ export function Feature({
             </div>
           )}
           <div className="actions">
-            {openingScene && !finale ? (
-              <RedPill
-                label={cta ?? 'Take the red pill'}
-                running={entering}
-                disabled={!session || busy}
-                frozen={still}
-                onClick={advance}
-              />
-            ) : (
-              <button
-                className="button green"
-                disabled={!session || busy}
-                onClick={finale ? () => edit('Write') : advance}
-              >
-                <Icon name="next" size={17} />
-                <span>{finale ? 'Write the ending' : cta}</span>
-              </button>
-            )}
+            <button
+              className="button green"
+              disabled={!session || busy}
+              onClick={finale ? () => edit('Write') : advance}
+            >
+              <Icon name="next" size={17} />
+              <span>{finale ? 'Write the ending' : cta}</span>
+            </button>
             <button
               className="button glass"
               ref={mixer}

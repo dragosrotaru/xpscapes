@@ -3,7 +3,7 @@
 This document defines the product, packaging, and ecosystem architecture of XP Scapes above the [5-Layer OS Boundary](os-layers.md). It replaces the current mix of separate apps (`apps/vault`, `apps/player`, standalone `viewer.html`, `verify.html`, and `tooling/cli`) with:
 
 1. One **Distribution × Functionality Matrix** built on clean, reusable packages in **both TypeScript and Rust**.
-2. Three clear pathways for **anyone**, **artists**, and **developers**.
+2. Four clear UX surfaces: **Website** (`xpscapes.com`), **XP Scapes App** (TypeScript version and Rust version), **Node** (embedded or standalone), and **CLI & Code Packages** for developers.
 3. One standard **Package Manifest (`xpscapes-pkg@1`)**, **Official + Third-Party Registry**, **Skills**, and **Shareable Prompts**.
 4. Concrete migration plans for the **18 legacy GitHub Scapes** and the **first live Curated Venue**.
 
@@ -29,16 +29,16 @@ Both implementations share the same protocol wire formats (`csexp1`, `tree1:`, `
 
 - **TypeScript (`@xpscapes/*`)** powers the zero-download browser experience, runs natively in Node/Bun/edge runtimes, and connects directly to the massive JavaScript/TypeScript plugin and web ecosystem.
 - **Rust (`xpscapes-*`)** powers ultra-low-latency native hardware I/O (CoreAudio, ASIO, ALSA, CoreMIDI, Art-Net/DMX), native GPU/DSP performance (`wgpu` + native audio threads), independent cryptographic verification, and a second high-performance plugin ecosystem (native & WASM).
-- Shipping the **Unified App in both TS and Rust tracks** lets us benchmark frame latency, audio jitter, and memory directly against each other while supporting both plugin worlds.
+- Shipping the **XP Scapes App in both TypeScript and Rust versions** lets us benchmark frame latency, audio jitter, and memory directly against each other while supporting both plugin worlds.
 
 ### The Distribution × Functionality Matrix
 
 | Distribution Channel | Verification | Viewing | Studio (Create / Edit / Rig) | Vault (Identity / Social / Sync) | Node (Host / Mirror / Registry) |
 |---|---|---|---|---|---|
-| **Web (`xpscapes.com`)** | Built-in in-browser verifier (zero install) | Instant verified playback on `xpscapes.com` | Browser Studio + Prompt-to-Scape creation | Web account (passkey + encrypted sync) | Connects to Official Nodes (`ulysses`, `odysseus`) or any custom node URL |
-| **Unified Native App (`XP Scapes` — TS & Rust Editions)** | Built-in local verifier | Full-screen & multi-display native playback (4K+) | Full Studio, Rig Patchbay, native multi-channel audio/MIDI/DMX | Full local-first Vault + hardware keys + private sync | **Built-in Local Node** on your laptop (one toggle) — or use official, friend, or self-hosted nodes |
-| **CLI (`xpscapes` — TS & Rust)** | `xpscapes verify` (CI, scripts, air-gapped checks) | `xpscapes play` / headless frame & audio render | `xpscapes new`, `dev`, `pack`, `borrow`, `doctor` | `xpscapes init`, `sign`, `rotate`, `publish`, `scope` | `xpscapes node start / mirror / venue` |
-| **Code Packages (npm + Cargo)** | Verify `.scape` & identities in any app | Embed `<xpscapes-viewer>` or Rust widget in any site/app | Author TS or Rust plugins, custom studios, or DAW/VJ hosts | Build custom social clients, wallets, or identity integrations | Embed or deploy custom nodes, mirrors, and registries |
+| **Website (`xpscapes.com` — TypeScript)** | Built-in in-browser verifier (zero install) | Instant verified playback on `xpscapes.com` | Browser Studio + Prompt-to-Scape creation | Web account (passkey + encrypted sync) | Connects to Official Nodes (`ulysses`, `odysseus`) or any custom node URL |
+| **XP Scapes App (TypeScript version & Rust version)** | Built-in local verifier | Full-screen & multi-display native playback (4K+) | Full Studio, Rig Patchbay, native multi-channel audio/MIDI/DMX | Full local-first Vault + hardware keys + private sync | **Embedded Node** on your machine (one toggle) — or connect to official, friend, or standalone nodes |
+| **CLI (`xpscapes` / `xpscapes-rs`)** | `xpscapes verify` (CI, scripts, air-gapped checks) | `xpscapes play` / headless frame & audio render | `xpscapes new`, `dev`, `pack`, `borrow`, `doctor` | `xpscapes init`, `sign`, `rotate`, `publish`, `scope` | Run a standalone Node (`xpscapes node start / mirror / venue`) |
+| **Code Packages (`@xpscapes/*` + `xpscapes-*`)** | Verify `.scape` & identities in any app | Embed `<xpscapes-viewer>` or Rust widget in any site/app | Author TS or Rust plugins, custom studios, or DAW/VJ hosts | Build custom social clients, wallets, or identity integrations | Embed or deploy custom nodes, mirrors, and registries |
 
 ### Mapping Today's Repo to the Clean Matrix
 
@@ -46,26 +46,29 @@ Both implementations share the same protocol wire formats (`csexp1`, `tree1:`, `
 |---|---|---|
 | `packages/protocol` + `conformance/rust` | TS package is clean; Rust is test-only conformance | `@xpscapes/protocol` (npm) + `xpscapes-protocol` (full Rust crate) |
 | `packages/scape-core` + `packages/plugins` | Coupled to `apps/player` for runtime & viewer builds | `@xpscapes/scape-core`, `@xpscapes/plugins` + `xpscapes-core`, `xpscapes-plugins` |
-| `apps/player` (`index.html`, `viewer.html`, `output.html`, `remote.html`) | Mixes standalone viewer, full studio, and output engine in one app | Split into reusable `@xpscapes/viewer` (pure read-only embed) + `@xpscapes/studio` (authoring/rig UI), assembled inside the Unified App and `xpscapes.com` |
-| `apps/vault` (`src/server.ts` + Tauri shell) | Separate companion app (`localhost:4191`) disconnected from the Studio | Extract logic into `@xpscapes/vault` / `xpscapes-vault`; merge UI into the **one Unified App** |
-| `apps/node` | Standalone server only | Extract core into `@xpscapes/node` / `xpscapes-node`; run both headless (servers/homelab/cloud) and embedded inside the Unified App |
-| `apps/site` (`xpscapes.com`) | Duplicates viewer/verify pages and mixes developer & consumer terminology | Pure Web distribution consuming `@xpscapes/protocol`, `@xpscapes/viewer`, `@xpscapes/studio`, and `@xpscapes/vault` |
+| `apps/player` (`index.html`, `viewer.html`, `output.html`, `remote.html`) | Mixes standalone viewer, full studio, and output engine in one app | Split into reusable `@xpscapes/viewer` (pure read-only embed) + `@xpscapes/studio` (authoring/rig UI), assembled inside the XP Scapes App and `xpscapes.com` |
+| `apps/vault` (`src/server.ts` + Tauri shell) | Separate standalone app (`localhost:4191`) disconnected from the Studio | Extract logic into `@xpscapes/vault` / `xpscapes-vault`; merge UI into the **XP Scapes App** |
+| `apps/node` | Standalone server only | Extract core into `@xpscapes/node` / `xpscapes-node`; run both embedded inside the XP Scapes App and independently on servers/homelab/cloud |
+| `apps/site` (`xpscapes.com`) | Duplicates viewer/verify pages and mixes developer & consumer terminology | Pure Website distribution consuming `@xpscapes/protocol`, `@xpscapes/viewer`, `@xpscapes/studio`, and `@xpscapes/vault` |
 | `tooling/cli` | Monolithic CLI | Thin CLI shell calling `@xpscapes/*` packages (with Rust CLI parity calling `xpscapes-*`) |
 
 ---
 
-## 2. Three Clear Pathways
+## 2. Four Clear UX Surfaces
 
-Instead of asking people to figure out what a "Vault", "Companion", "Offline Viewer", "Verifier", and "Player" are, XP Scapes offers **three simple entry points**:
+Instead of asking people to figure out how separate tools fit together, XP Scapes presents **four clear UX surfaces**:
 
-1. **Zero-Download Web (`xpscapes.com`) — for anyone**
-   - Make an account in seconds (passkey-backed), explore Curated Venues, play verified Scapes in the browser, browse and try Prompts, and create simple Scapes without downloading anything.
+1. **Website (`xpscapes.com` — TypeScript)**
+   - Zero-download web experience for anyone: discover Scapes through Curated Venues, play verified Scapes in the browser, verify identities, and sketch live ideas in the browser Sandbox.
    - Connects automatically to official nodes (`ulysses.xpscapes.net`, `odysseus.xpscapes.org`).
-2. **One Unified App (`XP Scapes`) — for artists, musicians & everyday desktop use**
-   - One download (available in both **TypeScript** and **Rust** editions).
-   - Combines **your Vault** (identity, keys, social, inbox, encrypted backup), **your Viewer & Studio** (4K multi-display playback, Rig Patchbay, native audio/MIDI/DMX hardware), and an optional **Built-in Local Node** right on your laptop — or point it at official nodes, a friend's node, or your own server.
-3. **Developer Ecosystem (CLI + npm + Cargo) — for builders & technical creators**
-   - Install `xpscapes` CLI for terminal workflows, signing ceremonies, and headless servers.
+2. **XP Scapes App (TypeScript version and Rust version)**
+   - One desktop download available in both the **TypeScript version** and the **Rust version**.
+   - Combines **your Vault** (identity, keys, human-centered sharing with people you know, inbox, encrypted backup), **your Viewer & Studio** (4K multi-display playback, Rig Patchbay, native audio/MIDI/DMX hardware), and an optional **embedded Node** right on your machine.
+3. **Node (Embedded inside the XP Scapes App, or run independently)**
+   - Accountless Git host, static mirror, signed `.scape` release server, Curated Venue host, and ciphertext-only vault store (`xpscapes-node@1`).
+   - Toggle it on right inside the XP Scapes App, or run it independently (`xpscapes node start` / `xpscapes-rs node start`) on a server, homelab, or cloud VM.
+4. **CLI & Code Packages (`xpscapes` / `xpscapes-rs`, `@xpscapes/*`, `xpscapes-*`) — for developers**
+   - Install `xpscapes` (TypeScript) or `xpscapes-rs` (Rust) for terminal workflows, signing ceremonies, offline checks, and standalone nodes.
    - Install `@xpscapes/*` (npm) or `xpscapes-*` (Cargo) to embed verified Scapes into your own website, build custom desktop/mobile apps on the protocol, or publish TypeScript and Rust plugins.
 
 ---
@@ -171,9 +174,9 @@ To validate the entire Curated Venues protocol end-to-end on real infrastructure
 | Ticket | Scope | Status |
 |---|---|---|
 | `TASK-1159` | **Scape Migration & Normalization** — migrate the approved legacy GitHub `origin/scape/*` branches onto Ulysses & Odysseus and normalize them to the 5-layer Pal v2 + Stdlib v2 architecture. | Done |
-| `TASK-1160` | **Unified Distribution × Functionality Matrix & Dual TS/Rust Packages** — decompose into clean `@xpscapes/*` (npm) and `xpscapes-*` (Cargo) pillars, unify Vault + Studio + Local Node into one app (TS & Rust tracks), and align `xpscapes.com` + CLI. | Done |
-| `TASK-1161` | **Unified Ecosystem Libraries, `xpscapes-pkg@1` Manifest, Official/3P Registry, Skills & Shareable Prompts** — lock the manifest spec, registry publishing over nodes, open-content attribution pipeline, artist/hardware skills, and Prompt posts with "Try". | Planned |
+| `TASK-1160` | **Distribution × Functionality Matrix & Dual TS/Rust Packages** — decompose into clean `@xpscapes/*` (npm) and `xpscapes-*` (Cargo) pillars, combine Vault + Studio + embedded Node into the **XP Scapes App** (TypeScript and Rust versions), and align `xpscapes.com` + CLI. | Done |
+| `TASK-1161` | **Ecosystem Libraries, `xpscapes-pkg@1` Manifest, Official/3P Registry, Skills & Shareable Prompts** — lock the manifest spec, registry publishing over nodes, open-content attribution pipeline, artist/hardware skills, and Prompt posts with "Try". | Planned |
 | `TASK-1162` | **First Live Curated Venue** — stand up and verify a live Curated Venue end-to-end on Ulysses, Odysseus, Vault, and `xpscapes.com`. | Done |
 | `TASK-1145` | **Gear Library** — re-scoped as hardware setup `skill` packages under `xpscapes-pkg@1`. | Deferred until `TASK-1161` |
-| `TASK-1148` | **Native Desktop Hardware Host (Rust CoreAudio/CoreMIDI/wgpu)** — feeds directly into the Rust edition of the Unified App (`TASK-1160`). | Planned |
+| `TASK-1148` | **Native Desktop Hardware Host (Rust CoreAudio/CoreMIDI/wgpu)** — feeds directly into the Rust version of the XP Scapes App (`TASK-1160`). | Planned |
 | `TASK-1149` | **Migrate `odysseus` to independent GCP VM** — geographic/infrastructure diversity for the two official seed nodes. | Planned |

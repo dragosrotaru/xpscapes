@@ -184,9 +184,7 @@ export function ScapeInspectPage({ slug, node, releaseId }: Props) {
             <div className={styles.centerCard}>
               <p className={styles.drawerEyebrow}>Not Found</p>
               <h2>We couldn’t find “{decodedSlug}” on this node.</h2>
-              <p>
-                Check the Scape name or return to Explorer to browse active Curated Venues and published public Scapes.
-              </p>
+              <p>Check the Scape name or return to Explorer to browse active Curated Venues.</p>
               <div className={styles.cardActions}>
                 <Link href="/explore" className={styles.primaryLink}>
                   ← Back to Explore

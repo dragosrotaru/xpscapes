@@ -1,9 +1,9 @@
 import { PathwaysPage } from '@/modules/pathways/_components/PathwaysPage'
 
 export const metadata = {
-  title: 'Packages & Pathways',
+  title: 'Packages & Surfaces',
   description:
-    'Explore the 5 XP Scapes functional pillars across TypeScript (@xpscapes/*) and Rust (xpscapes-*) packages.',
+    'Explore XP Scapes surfaces and the 5 functional pillars across TypeScript (@xpscapes/*) and Rust (xpscapes-*) packages.',
 }
 
 export default function Packages() {

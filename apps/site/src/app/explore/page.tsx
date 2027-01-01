@@ -11,7 +11,7 @@ export default function Explore() {
       </p>
       <h1>Explore Scapes.</h1>
       <p className="lead">
-        Browse curated venues and public worlds on the XP Scapes network, try an interactive demo, or open a{' '}
+        Discover Scapes through signed Curated Venues across the open network, try an interactive demo, or open a{' '}
         <code>.scape</code> file right in your browser.
       </p>
       <Catalog />

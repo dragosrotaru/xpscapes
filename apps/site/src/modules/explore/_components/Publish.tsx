@@ -39,8 +39,8 @@ export function Publish({ view }: { view: Inspection }) {
       )}
       {!!view.programs && <p>This copy includes screen program files. Check their code before publishing.</p>}
       <p>
-        Explorer checks your copy and downloads <code>{name}</code>. The website does not upload it. In the Vault
-        companion, open <strong>Scapes</strong> and choose that file under <strong>Option A</strong>.
+        Explorer checks your copy and downloads <code>{name}</code>. The website does not upload it. In the XP Scapes
+        App, open <strong>Scapes</strong> and choose that file under <strong>Option A</strong>.
       </p>
       <button className={s.action} disabled={!!pending} onClick={prepare}>
         {pending ? 'Checking files…' : 'Download for Vault'}

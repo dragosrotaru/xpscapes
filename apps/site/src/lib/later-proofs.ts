@@ -4,7 +4,7 @@ import {
   MAX_LATER_TOTAL,
 } from '../../../../packages/scape-core/src/modules/package/_domain/proof.ts'
 
-// Keep the same limits as the companion. Check the whole selection before reading any bytes.
+// Keep the same limits as the XP Scapes App. Check the whole selection before reading any bytes.
 export const MAX_LATER_FILES = MAX_LATER_PROOFS
 export function checkLaterProofs(files: readonly File[] = []) {
   if (files.length > MAX_LATER_FILES) throw Error('Choose at most 1,024 later proofs.')

@@ -1,7 +1,7 @@
 ; Title, opening scene, then the scenes in order.
 ; Each scene gives its words, world, tempo, light, pulse, space and sixteen scale degrees.
 ("xp/story/1" "Mirage" 0 "guided"
-  ("Escape the Matrix" "“Do you believe in fate, Neo?” — Morpheus" "stone"
+  ("Escape Reality" "“Do you believe in fate, Neo?” — Morpheus" "stone"
     144 0.64 0.84 0.55 (-1 -1 -1 7  -1 -1 8 -1  -1 -1 -1 4  -1 -1 0 -1))
   ("Survive The Flood" "The Age of Slop is upon us. Build your Ark." "flood"
     146 0.39 0.91 0.73 (0 -1 -1 -1  -1 7 -1 -1  -1 -1 1 -1  -1 0 -1 -1))

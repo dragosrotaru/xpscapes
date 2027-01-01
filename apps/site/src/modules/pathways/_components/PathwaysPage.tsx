@@ -31,26 +31,26 @@ export function PathwaysPage() {
           <Star />
           Get XP Scapes
         </p>
-        <h1>Three clear ways to use XP Scapes.</h1>
+        <h1>Four surfaces, one open protocol.</h1>
         <p className={styles.heroLead}>
-          Step into verified worlds right in your browser, bring your Vault, Studio, and local node together in one
-          desktop app, or embed Scapes in your own software.
+          Explore and play on the Website, bring your Vault, Studio, and embedded Node together in the XP Scapes App,
+          run a Node independently, or build with the CLI and Code Packages.
         </p>
       </header>
 
-      {/* Section 1 — Three Clear Pathways */}
-      <section className={`${styles.section} ${styles.sectionFirst}`} aria-label="Three clear pathways">
+      {/* Section 1 — Four Clear UX Surfaces */}
+      <section className={`${styles.section} ${styles.sectionFirst}`} aria-label="XP Scapes surfaces">
         <div className={styles.pathwayGrid}>
-          {/* Pathway 1 — On the Web */}
+          {/* Surface 1 — Website */}
           <article className={styles.pathwayCard} id="web">
             <div className={styles.pathwayCardTop}>
-              <span className={styles.eyebrow}>01 / On the Web</span>
-              <span className={styles.pathwayAudience}>Anyone · Zero downloads</span>
+              <span className={styles.eyebrow}>01 / Website</span>
+              <span className={styles.pathwayAudience}>TypeScript · Zero downloads</span>
             </div>
             <h2 className={styles.pathwayTitle}>xpscapes.com</h2>
             <p className={styles.pathwayBody}>
-              Open curated venues, play verified Scapes directly in your browser, and set up a passkey-backed creative
-              identity — nothing to install.
+              Discover Scapes through Curated Venues, play verified works directly in your browser, and check creative
+              identities — nothing to install.
             </p>
             <ul className={styles.featureList}>
               <li>
@@ -76,26 +76,26 @@ export function PathwaysPage() {
             </div>
           </article>
 
-          {/* Pathway 2 — Unified App */}
+          {/* Surface 2 — XP Scapes App */}
           <article className={styles.pathwayCard} id="companion">
-            <div className={styles.pathwayCardTop} id="unified-app">
+            <div className={styles.pathwayCardTop} id="app">
               <span className={styles.eyebrow}>02 / Desktop</span>
-              <span className={styles.pathwayAudience}>Artists &amp; everyday use</span>
+              <span className={styles.pathwayAudience}>TypeScript &amp; Rust versions</span>
             </div>
-            <h2 className={styles.pathwayTitle}>XP Scapes Unified App</h2>
+            <h2 className={styles.pathwayTitle}>XP Scapes App</h2>
             <p className={styles.pathwayBody}>
-              One desktop app combining your Vault, live Studio &amp; Rig Patchbay, and an optional{' '}
-              <strong>Built-in Local Node</strong> right on your laptop.
+              One desktop app combining your Vault, live Studio &amp; Rig Patchbay, and an optional embedded{' '}
+              <strong>Node</strong> right on your machine.
             </p>
             <div className={styles.editionsGrid}>
               <div className={styles.editionBox}>
-                <span className={styles.editionLabel}>TypeScript Edition</span>
+                <span className={styles.editionLabel}>TypeScript version</span>
                 <span className={styles.editionHint}>Run from a checkout today</span>
                 <code className={styles.editionCmd}>pnpm desktop</code>
               </div>
               <div className={styles.editionBox}>
-                <span className={styles.editionLabel}>Rust Edition</span>
-                <span className={styles.editionHint}>Native low-latency track</span>
+                <span className={styles.editionLabel}>Rust version</span>
+                <span className={styles.editionHint}>Native low-latency version</span>
                 <code className={styles.editionCmd}>xpscapes-rs</code>
               </div>
             </div>
@@ -113,7 +113,7 @@ export function PathwaysPage() {
             <div className={styles.actions}>
               {desktop ? (
                 <a className={styles.btnPrimary} href={desktop.url} rel="noreferrer">
-                  Download Desktop App <Icon name="download" size={16} />
+                  Download XP Scapes App <Icon name="download" size={16} />
                 </a>
               ) : (
                 <Link className={styles.btnPrimary} href="/docs#local">
@@ -126,16 +126,54 @@ export function PathwaysPage() {
             </div>
           </article>
 
-          {/* Pathway 3 — For Developers */}
+          {/* Surface 3 — Node */}
+          <article className={styles.pathwayCard} id="node">
+            <div className={styles.pathwayCardTop}>
+              <span className={styles.eyebrow}>03 / Network</span>
+              <span className={styles.pathwayAudience}>Embedded or standalone</span>
+            </div>
+            <h2 className={styles.pathwayTitle}>Node</h2>
+            <p className={styles.pathwayBody}>
+              Self-hostable Git host, signed <code>.scape</code> release server, Curated Venue host, and encrypted vault
+              store — embedded inside the XP Scapes App or run independently on your own server.
+            </p>
+            <ul className={styles.featureList}>
+              <li>
+                <span className={styles.featureDot} aria-hidden="true" />
+                <span>Embedded inside the XP Scapes App with one toggle</span>
+              </li>
+              <li>
+                <span className={styles.featureDot} aria-hidden="true" />
+                <span>
+                  Run independently via <code>xpscapes node start</code> or <code>xpscapes-rs node start</code>
+                </span>
+              </li>
+              <li>
+                <span className={styles.featureDot} aria-hidden="true" />
+                <span>Connect to Ulysses &amp; Odysseus, a friend’s node, or self-host your own</span>
+              </li>
+            </ul>
+            <div className={styles.actions}>
+              <a className={styles.btnPrimary} href="#snippets">
+                Run a Node <Icon name="down" size={16} />
+              </a>
+              <Link className={styles.btnGlass} href="/explore">
+                Curated Venues
+              </Link>
+            </div>
+          </article>
+
+          {/* Surface 4 — CLI & Code Packages */}
           <article className={styles.pathwayCard} id="developers">
             <div className={styles.pathwayCardTop}>
-              <span className={styles.eyebrow}>03 / Developers</span>
+              <span className={styles.eyebrow}>04 / Developers</span>
               <span className={styles.pathwayAudience}>CLI · npm · Cargo</span>
             </div>
             <h2 className={styles.pathwayTitle}>CLI &amp; Code Packages</h2>
             <p className={styles.pathwayBody}>
-              Embed verified Scapes on any website, verify archives offline, run your own node, or build TypeScript and
-              Rust plugins on the same protocol.
+              Terminal tools (<code>xpscapes</code> / <code>xpscapes-rs</code>) and reusable TypeScript (
+              <code>@xpscapes/*</code>) and Rust (<code>xpscapes-*</code>) packages to embed verified Scapes, verify
+              archives offline, or build plugins.
             </p>
             <ul className={styles.featureList}>
               <li>
@@ -144,7 +182,7 @@ export function PathwaysPage() {
               </li>
               <li>
                 <span className={styles.featureDot} aria-hidden="true" />
-                <span>Hardware-key signing, publishing, and local node commands</span>
+                <span>Hardware-key signing, publishing, and standalone node commands</span>
               </li>
               <li>
                 <span className={styles.featureDot} aria-hidden="true" />
@@ -178,7 +216,7 @@ export function PathwaysPage() {
               Embed, verify, or host in seconds.
             </h2>
             <p className={styles.sectionCopy}>
-              Every pathway runs on the same open wire format across TypeScript and Rust. Copy any snippet to start.
+              Every surface runs on the same open wire format across TypeScript and Rust. Copy any snippet to start.
             </p>
           </div>
           <Link className={styles.inlineLink} href="/docs#architecture">

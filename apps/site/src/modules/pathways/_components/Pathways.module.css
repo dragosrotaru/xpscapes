@@ -90,10 +90,10 @@
   line-height: 1.6;
 }
 
-/* Section 1 — Three Clear Pathways */
+/* Section 1 — Four Clear UX Surfaces (2x2 obsidian grid) */
 .pathwayGrid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 1rem;
 }
 
@@ -168,7 +168,7 @@
   flex-shrink: 0;
 }
 
-/* Unified App Dual Edition Panel (TypeScript + Rust side-by-side) */
+/* XP Scapes App Dual Version Panel (TypeScript + Rust side-by-side) */
 .editionsGrid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

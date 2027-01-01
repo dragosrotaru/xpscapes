@@ -396,8 +396,9 @@ export function ScapePlayerPage({ slug, node, releaseId }: Props) {
               <p className={styles.drawerEyebrow}>Not Found</p>
               <h2>We couldn’t find “{decodedSlug}” on this node.</h2>
               <p>
-                This Scape may have moved, or it may only be published on a different XP Scapes node. Private and Shared
-                Scapes are end-to-end encrypted in your Vault and never appear publicly on nodes.
+                This Scape may have moved, or it may only be hosted on a different XP Scapes node. Private Scapes and
+                work shared with people you know are end-to-end encrypted in your Vault and never appear in public
+                discovery.
               </p>
               <div className={styles.cardActions}>
                 <Link href="/explore" className={styles.primaryLink}>

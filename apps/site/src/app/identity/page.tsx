@@ -17,10 +17,11 @@ export default function Identity() {
       <section className="row">
         <p className="eyebrow">01 / Recommended</p>
         <div>
-          <h2>Start with the Companion App.</h2>
+          <h2>Start with the XP Scapes App.</h2>
           <p>
-            The easiest way to create an identity is the desktop Companion App. You can always explore, play, and remix
-            Scapes without an identity — create one whenever you’re ready to sign and share your own work.
+            The easiest way to create an identity is the XP Scapes App (available in TypeScript and Rust versions). You
+            can always explore, play, and remix Scapes without an identity — create one whenever you’re ready to sign
+            and share your own work.
           </p>
           <ul className="step-list">
             <li>
@@ -32,15 +33,15 @@ export default function Identity() {
               <strong>Ulysses</strong> &amp; <strong>Odysseus</strong>) so friends can find and verify your Scapes.
             </li>
             <li id="meet">
-              <strong>Share in person with a Meet QR code</strong> — Open <strong>Identity</strong> in the companion app
+              <strong>Share in person with a Meet QR code</strong> — Open <strong>Identity</strong> in the XP Scapes App
               and select <strong>Show Meet QR</strong> (or <strong>Copy Meet URI</strong>). Compare your full IDs face
               to face so you both know you’re connected to the right person.
             </li>
           </ul>
           <p>Never enter your PIN or share private keys on this website.</p>
           <div className="action-row">
-            <a className="button green" href="/tools#companion">
-              Get the Companion App <Icon name="next" size={17} />
+            <a className="button green" href="/tools#app">
+              Get the XP Scapes App <Icon name="next" size={17} />
             </a>
             <a className="text-link" href="/docs#people">
               How keys work <Icon name="next" size={18} />
@@ -65,7 +66,7 @@ export default function Identity() {
           <details>
             <summary>Where to find keylog.json</summary>
             <p>
-              By default, the Companion App and CLI keep your public log at{' '}
+              By default, the XP Scapes App and CLI keep your public log at{' '}
               <code>~/.xpscapes/identity/keylog.json</code> (or inside <code>XPSCAPES_HOME/identity/</code> if you set a
               custom folder).
             </p>

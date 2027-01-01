@@ -29,10 +29,13 @@ test('filterChannels returns all 4 channels or a single focused channel', () => 
     filterChannels('all').map((c) => c.id),
     ['web', 'app', 'cli', 'packages'],
   )
+  const appChannel = filterChannels('app')
   deepEqual(
-    filterChannels('app').map((c) => c.id),
+    appChannel.map((c) => c.id),
     ['app'],
   )
+  equal(appChannel[0].shortLabel, 'XP Scapes App')
+  ok(appChannel[0].label.includes('XP Scapes App'))
 })
 
 test('packagesForRuntime filters TypeScript and Rust packages cleanly', () => {
@@ -74,13 +77,15 @@ test('developer snippets cover viewer embed, offline verification, and local nod
   ok(node.code.includes('xpscapes-rs node start'))
 })
 
-test('pathways copy never refers to users as players', () => {
+test('pathways copy never refers to users as players or uses deprecated app names', () => {
   const texts = [
     ...CHANNELS.flatMap((c) => [c.label, c.shortLabel, c.audience]),
     ...PILLARS.flatMap((p) => [p.name, p.summary, ...Object.values(p.channels)]),
     ...DEVELOPER_SNIPPETS.flatMap((s) => [s.eyebrow, s.title, s.summary, s.label, s.code]),
   ]
+  const deprecatedNames = /\b(Unified App|Unified Native App|Companion App|Vault Companion|Desktop Companion)\b/i
   for (const text of texts) {
     equal(/\bplayers\b/i.test(text), false, `disallowed word "players" found in: ${text}`)
+    equal(deprecatedNames.test(text), false, `deprecated app name found in: ${text}`)
   }
 })

@@ -77,6 +77,7 @@ export default function Explorer({ recovery, showRecovery, toggleRecovery }: Pro
   const [venuesState, setVenuesState] = useState<VenuesState>(EMPTY_VENUES)
   const [pending, setPending] = useState(false)
   const [error, setError] = useState<string>()
+  const [showNodeCatalog, setShowNodeCatalog] = useState(false)
   const [showNodeVerify, setShowNodeVerify] = useState(false)
   const [verifications, setVerifications] = useState<Record<string, OfficialVerification>>(() =>
     Object.fromEntries(OFFICIAL_NODES.map((node) => [node.origin, { state: 'checking' as const }])),
@@ -352,12 +353,22 @@ export default function Explorer({ recovery, showRecovery, toggleRecovery }: Pro
                 Verified · Online
               </span>
             )}
-            {catalog && (
+            {catalog && activeVenues.status === 'ready' && (
               <span className={styles.countMeta}>
-                {playableRepos.length} {playableRepos.length === 1 ? 'Scape' : 'Scapes'}
-                {activeVenues.venues.length > 0 &&
-                  ` · ${activeVenues.venues.length} ${activeVenues.venues.length === 1 ? 'venue' : 'venues'}`}
+                {activeVenues.venues.length} {activeVenues.venues.length === 1 ? 'curated venue' : 'curated venues'}
               </span>
+            )}
+            {catalog && (
+              <button
+                type="button"
+                className={`${styles.nodePill} ${showNodeCatalog ? styles.nodePillActive : ''}`}
+                aria-expanded={showNodeCatalog}
+                aria-controls="direct-node-catalog"
+                onClick={() => setShowNodeCatalog((open) => !open)}
+              >
+                <span>Node Catalog (Advanced)</span>
+                <span className={styles.catalogCount}>{playableRepos.length}</span>
+              </button>
             )}
             <button
               type="button"
@@ -437,14 +448,96 @@ export default function Explorer({ recovery, showRecovery, toggleRecovery }: Pro
 
       {catalog && (
         <>
-          <section id="curated-venues" className={styles.section} aria-label="Featured Curated Venues">
+          {showNodeCatalog && (
+            <section
+              id="direct-node-catalog"
+              className={styles.advancedCatalogDrawer}
+              aria-label="Direct Node Catalog (Advanced)"
+            >
+              <div className={styles.advancedCatalogHead}>
+                <div>
+                  <p className={styles.eyebrow}>Advanced · Direct Node Catalog</p>
+                  <h2 className={styles.advancedCatalogTitle}>
+                    Raw Node Repositories <span className={styles.titleCount}>{playableRepos.length}</span>
+                  </h2>
+                  <p className={styles.sectionLead}>
+                    Unfiltered repositories hosted directly on {activeOfficial ? activeOfficial.name : catalog.origin}.
+                    Intended for node operators and developers inspecting or opening releases directly.
+                  </p>
+                </div>
+                <button type="button" className={styles.secondaryBtn} onClick={() => setShowNodeCatalog(false)}>
+                  Close catalog
+                </button>
+              </div>
+
+              {playableRepos.length === 0 ? (
+                <div className={styles.calmNote}>
+                  No repositories are published on this node yet. Publish a Scape from the XP Scapes App or CLI.
+                </div>
+              ) : (
+                <div className={styles.scapeGrid}>
+                  {playableRepos.map((repo) => {
+                    const slug = repoSlug(repo)
+                    const latest = repo.latest ?? repo.releases.at(-1)
+                    const playUrl = scapeHref({ slug, origin: catalog.origin, mode: 'play' })
+                    const inspectUrl = scapeHref({ slug, origin: catalog.origin, mode: 'inspect' })
+                    return (
+                      <article key={repo.name} className={styles.scapeCard}>
+                        <div className={styles.cardTopRow}>
+                          <span className={styles.branchChip}>
+                            <bdi>{repo.branch}</bdi>
+                          </span>
+                          <span className={styles.seqMeta}>
+                            {latest ? `Release #${latest.sequence}` : 'No releases yet'}
+                          </span>
+                        </div>
+
+                        <h3 className={styles.cardTitle}>
+                          <bdi>{repo.title ?? latest?.title ?? slug}</bdi>
+                        </h3>
+
+                        <p className={styles.cardMetaLine}>
+                          <code title={repo.owner}>{shortCuratorId(repo.owner)}</code>
+                          {latest?.publishedAt && ` · ${formatVenueExpiry(latest.publishedAt)}`}
+                          {repo.latest?.expressionCount !== undefined &&
+                            ` · ${repo.latest.expressionCount} ${repo.latest.expressionCount === 1 ? 'expression' : 'expressions'}`}
+                        </p>
+
+                        <div className={styles.cardActions}>
+                          {latest ? (
+                            <>
+                              <Link href={playUrl} className={styles.primaryBtn}>
+                                Open in player →
+                              </Link>
+                              <Link href={inspectUrl} className={styles.secondaryBtn}>
+                                Inspect files
+                              </Link>
+                            </>
+                          ) : (
+                            <span className={styles.unavailableChip}>Awaiting first release</span>
+                          )}
+                        </div>
+                      </article>
+                    )
+                  })}
+                </div>
+              )}
+            </section>
+          )}
+
+          <section id="curated-venues" className={styles.section} aria-label="Curated Venues">
             <div className={styles.sectionHead}>
               <div>
-                <p className={styles.eyebrow}>Curated Venues</p>
-                <h2 className={styles.sectionTitle}>Featured Curated Venues</h2>
+                <p className={styles.eyebrow}>Curated Venues · Public Discovery</p>
+                <h2 className={styles.sectionTitle}>
+                  Curated Venues
+                  {activeVenues.status === 'ready' && activeVenues.venues.length > 0 && (
+                    <span className={styles.titleCount}>{activeVenues.venues.length}</span>
+                  )}
+                </h2>
                 <p className={styles.sectionLead}>
-                  Signed collections assembled by independent curators. Your browser checks every curator signature
-                  before showing a venue.
+                  Public discovery on XP Scapes happens only through signed Curated Venues assembled by independent
+                  curators. Your browser checks every curator signature before showing a venue.
                 </p>
               </div>
             </div>
@@ -457,8 +550,9 @@ export default function Explorer({ recovery, showRecovery, toggleRecovery }: Pro
 
             {activeVenues.status === 'ready' && activeVenues.venues.length === 0 && (
               <div className={styles.calmNote}>
-                No curated venues are active on {activeOfficial ? activeOfficial.name : 'this node'} yet. Browse
-                published public Scapes below.
+                No Curated Venues are active on {activeOfficial ? activeOfficial.name : 'this node'} yet. Switch nodes
+                above, try the interactive Iris demo, or open <strong>Node Catalog (Advanced)</strong> to inspect
+                repositories directly.
               </div>
             )}
 
@@ -581,77 +675,44 @@ export default function Explorer({ recovery, showRecovery, toggleRecovery }: Pro
             )}
           </section>
 
-          <section id="public-scapes" className={styles.section} aria-label="Public Scapes">
+          <section className={styles.section} aria-label="How sharing and discovery work">
             <div className={styles.sectionHead}>
               <div>
-                <p className={styles.eyebrow}>Public Node Directory</p>
-                <h2 className={styles.sectionTitle}>
-                  Public Scapes <span className={styles.titleCount}>{playableRepos.length}</span>
-                </h2>
+                <p className={styles.eyebrow}>Human-Centered Sharing</p>
+                <h2 className={styles.sectionTitle}>Built around who you know.</h2>
+                <p className={styles.sectionLead}>
+                  Scapes start private by default and move through real relationships. There is no global algorithmic
+                  feed — public discovery happens only through Curated Venues.
+                </p>
               </div>
             </div>
 
-            <aside className={styles.visibilityNote} aria-label="Visibility model">
-              <p>
-                <strong>Only Public Scapes</strong> appear on nodes and in Curated Venues. <strong>Private</strong> and{' '}
-                <strong>Shared</strong> Scapes are end-to-end encrypted to specific identities in your Vault and never
-                appear here.
-              </p>
-            </aside>
+            <div className={styles.visibilityGrid}>
+              <article className={styles.visibilityCard}>
+                <span className={styles.visibilityStep}>01 / Private</span>
+                <h3 className={styles.visibilityTitle}>Private</h3>
+                <p className={styles.visibilityCopy}>
+                  Only you — encrypted on your device and in your Vault. Never listed on public nodes.
+                </p>
+              </article>
 
-            {playableRepos.length === 0 ? (
-              <div className={styles.calmNote}>
-                No public Scapes are published on this node yet. Try the interactive Iris demo above, or publish your
-                first Scape from the Companion App.
-              </div>
-            ) : (
-              <div className={styles.scapeGrid}>
-                {playableRepos.map((repo) => {
-                  const slug = repoSlug(repo)
-                  const latest = repo.latest ?? repo.releases.at(-1)
-                  const playUrl = scapeHref({ slug, origin: catalog.origin, mode: 'play' })
-                  const inspectUrl = scapeHref({ slug, origin: catalog.origin, mode: 'inspect' })
-                  return (
-                    <article key={repo.name} className={styles.scapeCard}>
-                      <div className={styles.cardTopRow}>
-                        <span className={styles.branchChip}>
-                          <bdi>{repo.branch}</bdi>
-                        </span>
-                        <span className={styles.seqMeta}>
-                          {latest ? `Release #${latest.sequence}` : 'No releases yet'}
-                        </span>
-                      </div>
+              <article className={styles.visibilityCard}>
+                <span className={styles.visibilityStep}>02 / People You Know</span>
+                <h3 className={styles.visibilityTitle}>People You Know</h3>
+                <p className={styles.visibilityCopy}>
+                  Shared directly with friends, friends-of-friends, and trusted circles through end-to-end encrypted
+                  exchange.
+                </p>
+              </article>
 
-                      <h3 className={styles.cardTitle}>
-                        <bdi>{repo.title ?? latest?.title ?? slug}</bdi>
-                      </h3>
-
-                      <p className={styles.cardMetaLine}>
-                        <code title={repo.owner}>{shortCuratorId(repo.owner)}</code>
-                        {latest?.publishedAt && ` · ${formatVenueExpiry(latest.publishedAt)}`}
-                        {repo.latest?.expressionCount !== undefined &&
-                          ` · ${repo.latest.expressionCount} ${repo.latest.expressionCount === 1 ? 'expression' : 'expressions'}`}
-                      </p>
-
-                      <div className={styles.cardActions}>
-                        {latest ? (
-                          <>
-                            <Link href={playUrl} className={styles.primaryBtn}>
-                              Open in player →
-                            </Link>
-                            <Link href={inspectUrl} className={styles.secondaryBtn}>
-                              Inspect files
-                            </Link>
-                          </>
-                        ) : (
-                          <span className={styles.unavailableChip}>Awaiting first release</span>
-                        )}
-                      </div>
-                    </article>
-                  )
-                })}
-              </div>
-            )}
+              <article className={styles.visibilityCard}>
+                <span className={styles.visibilityStep}>03 / Curated Venues</span>
+                <h3 className={styles.visibilityTitle}>Curated Venues</h3>
+                <p className={styles.visibilityCopy}>
+                  The only public discovery layer across the open network — signed collections curated by real people.
+                </p>
+              </article>
+            </div>
           </section>
 
           <footer className={styles.utilityFooter} aria-label="Node tools and system packages">
