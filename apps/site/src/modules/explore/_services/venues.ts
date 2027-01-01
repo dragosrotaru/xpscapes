@@ -9,6 +9,7 @@ import {
   VENUE_NAMESPACE,
   MAX_VENUE_RECORD_BYTES,
 } from '../../../../../../packages/protocol/src/modules/people/_domain/venue.ts'
+import type { PackageKind } from '../../../../../../packages/protocol/src/modules/ecosystem/_domain/pkg.ts'
 import { domainSha256 } from '../../../../../../packages/protocol/src/modules/canonical/_domain/canonical.ts'
 import {
   keyLine,
@@ -34,6 +35,11 @@ export type VenueItem = {
   title?: string
   topic?: string
   note?: string
+  kind?: PackageKind
+  slug?: string
+  version?: string
+  license?: string
+  tags?: readonly string[]
   ownershipConfirmed: false
 }
 export type Venue = {
@@ -108,7 +114,7 @@ async function verifyIssue(
   if (previous && curator !== previous.venue.curator) return invalid()
   // Do not expose routing hints or treat a curator's choice as an ownership statement.
   const items = record.items.map(
-    ({ release, manifest, author, project, branch, title: itemTitle, topic, note }): VenueItem => ({
+    ({
       release,
       manifest,
       author,
@@ -117,6 +123,25 @@ async function verifyIssue(
       title: itemTitle,
       topic,
       note,
+      kind,
+      slug,
+      version,
+      license,
+      tags,
+    }): VenueItem => ({
+      release,
+      manifest,
+      author,
+      project,
+      branch,
+      title: itemTitle,
+      topic,
+      note,
+      ...(kind !== undefined ? { kind } : {}),
+      ...(slug !== undefined ? { slug } : {}),
+      ...(version !== undefined ? { version } : {}),
+      ...(license !== undefined ? { license } : {}),
+      ...(tags !== undefined ? { tags } : {}),
       ownershipConfirmed: false,
     }),
   )

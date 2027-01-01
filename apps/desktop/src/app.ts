@@ -15,6 +15,8 @@ import {
 } from './lib/security.ts'
 import { BenchmarkService } from './modules/benchmark/_services/benchmark-service.ts'
 import { DocsService } from './modules/docs/_services/docs-service.ts'
+import { LOCAL_PROMPT_ID_RE } from './modules/ecosystem/_domain/ecosystem.ts'
+import { EcosystemService } from './modules/ecosystem/_services/ecosystem-service.ts'
 import { resolveActiveNodeTarget, validateNodeModeSelection } from './modules/local-node/_domain/node-mode.ts'
 import { LocalNodeController } from './modules/local-node/_services/local-node-controller.ts'
 import { StudioService, type StudioLaunchCommand } from './modules/studio-bridge/_services/studio-service.ts'
@@ -118,6 +120,11 @@ export async function startDesktopApp(options: DesktopAppOptions = {}): Promise<
   const localNode = new LocalNodeController(configStore, {
     findRustBinary: () => benchmarkService.findRustBinary(),
   })
+  const ecosystemService = new EcosystemService({
+    desktopDir: configStore.desktopDir,
+    localNode,
+    resolveActiveFolder: () => studioService.resolveActiveScapePath(),
+  })
   const docsService = new DocsService(repoRoot)
   const vaultBridge = await VaultBridge.start({
     homeDir,
@@ -168,6 +175,7 @@ export async function startDesktopApp(options: DesktopAppOptions = {}): Promise<
       vault: vaultSummary,
       studio: studioState,
       engine: benchmarkService.getEngineStatus(),
+      activeTryPrompt: ecosystemService.getActiveTryPrompt(),
     }
   }
 
@@ -329,6 +337,51 @@ export async function startDesktopApp(options: DesktopAppOptions = {}): Promise<
     if (req.method === 'POST' && pathname === '/api/desktop/explore/open-scape') {
       const body = await readDesktopJsonBody(req)
       sendDesktopJson(res, 200, await localNode.openExploreScape(buildActiveNodeTarget(), body))
+      return
+    }
+
+    // Space 2: Library (Subscribed Venue Channels + Node /api/v1/packages + Local Lockfile Attribution Roll-up)
+    if (req.method === 'GET' && pathname === '/api/desktop/library') {
+      sendDesktopJson(res, 200, await ecosystemService.fetchLibrary(buildActiveNodeTarget()))
+      return
+    }
+
+    // Space 3: Prompts (Private Local Notebook + Channel Prompts + 1-Click Studio "Try" Handoff)
+    if (req.method === 'GET' && pathname === '/api/desktop/prompts') {
+      sendDesktopJson(res, 200, await ecosystemService.fetchPrompts(buildActiveNodeTarget()))
+      return
+    }
+    if (req.method === 'POST' && pathname === '/api/desktop/prompts') {
+      const body = await readDesktopJsonBody(req)
+      const created = await ecosystemService.createLocalPrompt(body)
+      sendDesktopJson(res, 201, { prompt: created })
+      return
+    }
+    if (req.method === 'POST' && pathname === '/api/desktop/prompts/try') {
+      const body = await readDesktopJsonBody(req)
+      const activeTry = ecosystemService.stageTryPrompt(body)
+      sendDesktopJson(res, 200, { ok: true, activeTry })
+      return
+    }
+    if (req.method === 'DELETE' && pathname === '/api/desktop/prompts/try') {
+      ecosystemService.clearTryPrompt()
+      sendDesktopJson(res, 200, { ok: true, activeTry: null })
+      return
+    }
+    if (req.method === 'DELETE' && rawPath.startsWith('/api/desktop/prompts/')) {
+      const rawId = rawPath.slice('/api/desktop/prompts/'.length)
+      if (!rawId || rawId.includes('/') || rawId.includes('\\') || /%(?:2e|2f|5c|00)/i.test(rawId)) {
+        throw new DesktopHttpError(400, 'Invalid prompt identifier.')
+      }
+      const parsedId = pathname.slice('/api/desktop/prompts/'.length)
+      if (parsedId !== rawId || !LOCAL_PROMPT_ID_RE.test(parsedId)) {
+        throw new DesktopHttpError(400, 'Invalid prompt identifier.')
+      }
+      const deleted = await ecosystemService.deleteLocalPrompt(parsedId)
+      if (!deleted) {
+        throw new DesktopHttpError(404, 'Prompt not found in local notebook.')
+      }
+      sendDesktopJson(res, 200, { ok: true, id: parsedId })
       return
     }
 

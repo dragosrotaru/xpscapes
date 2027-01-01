@@ -4,10 +4,9 @@ import { usePathname } from 'next/navigation'
 import { Icon, Star } from './Icons'
 
 const links = [
-  ['/', 'Discover'],
-  ['/explore', 'Explorer'],
-  ['/sandbox', 'Sandbox'],
-  ['/manifesto', 'Manifesto'],
+  ['/explore', 'Explore'],
+  ['/library', 'Library'],
+  ['/prompts', 'Prompts'],
   ['/docs', 'Docs'],
   ['/tools', 'Get XP Scapes'],
 ] as const

@@ -594,6 +594,23 @@
   flex-wrap: wrap;
 }
 
+.cardPillGroup {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+.kindPill {
+  font: 600 0.71rem/1.2 var(--type);
+  letter-spacing: 0.04em;
+  padding: 0.2rem 0.62rem;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  color: #ffffff;
+}
+
 .topicPill,
 .branchChip {
   font: 500 0.71rem/1.2 var(--type);

@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { startNode, type RunningNode } from '@xpscapes/node/src/app.ts'
 import { nodeOrigin } from '@xpscapes/protocol/node/address'
 import { isSelection, matchesSelection, parseCatalog, type CatalogSelection } from '@xpscapes/protocol/node/catalog'
+import { PKG_KINDS, type PackageKind } from '@xpscapes/protocol/pkg'
 import { unpack } from '@xpscapes/scape-core/package'
 import { openRelease } from '@xpscapes/scape-core/proof'
 import { header } from '@xpscapes/scape-core/scape/header'
@@ -61,6 +62,10 @@ export type ExploreRepoView = {
 
 export type ExploreVenueItemView = {
   readonly title: string
+  readonly kind: PackageKind
+  readonly version: string | null
+  readonly license: string | null
+  readonly tags: readonly string[]
   readonly topic: string | null
   readonly note: string | null
   readonly release: string | null
@@ -158,6 +163,7 @@ const MAX_HYDRATED_VENUES = 12
 const RUST_NODE_START_TIMEOUT_MS = 6_000
 const RUST_NODE_STOP_GRACE_MS = 3_000
 const VENUE_ID_RE = /^venue1:[0-9a-f]{64}$/
+const PKG_KIND_SET: ReadonlySet<string> = new Set(PKG_KINDS)
 const UTF8_DECODER = new TextDecoder('utf-8', { fatal: true })
 
 function sleep(ms: number): Promise<void> {
@@ -440,8 +446,20 @@ function normalizeVenueView(
       const branch = strOrNull(item.branch) ?? matched?.releaseBranch ?? null
       const slug = matched?.slug ?? strOrNull(item.slug) ?? null
       const itemTitle = strOrNull(item.title) ?? matched?.title ?? project ?? slug ?? 'Untitled Scape'
+      const kind: PackageKind =
+        typeof item.kind === 'string' && PKG_KIND_SET.has(item.kind) ? (item.kind as PackageKind) : 'scape'
+      const tags = Array.isArray(item.tags)
+        ? item.tags
+            .filter((t): t is string => typeof t === 'string' && t.trim().length > 0)
+            .map((t) => t.trim())
+            .slice(0, 12)
+        : []
       return {
         title: itemTitle,
+        kind,
+        version: strOrNull(item.version),
+        license: strOrNull(item.license),
+        tags,
         topic: strOrNull(item.topic),
         note: strOrNull(item.note),
         release,
@@ -450,7 +468,7 @@ function normalizeVenueView(
         manifest,
         author: strOrNull(item.author) ?? matched?.owner ?? null,
         slug,
-        playable: Boolean(matched?.latest?.packageUrl || (slug && (release || manifest))),
+        playable: kind === 'scape' && Boolean(matched?.latest?.packageUrl || (slug && (release || manifest))),
       }
     })
 

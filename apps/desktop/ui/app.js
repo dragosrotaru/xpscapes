@@ -5,6 +5,12 @@ const HANDOFF_TIMEOUT_MS = 30000
 let toastTimer = null
 let latestStatus = null
 let latestExplore = null
+let latestLibrary = null
+let latestPrompts = null
+let libraryKindFilter = 'all'
+let librarySearchQuery = ''
+let inspectedPackage = null
+let promptVisibility = 'private'
 let selectedLocalNodeEngine = 'typescript'
 let activeExploreTarget = null
 let activePlayerHandoff = null
@@ -96,6 +102,51 @@ function setSpace(spaceName) {
   })
   if (spaceName === 'docs' && !docsLoaded) {
     void loadDocsIndex()
+  }
+  if (spaceName === 'library') {
+    void loadLibrary()
+  }
+  if (spaceName === 'prompts') {
+    void loadPrompts()
+  }
+}
+
+function safeHttpsLink(rawUrl) {
+  if (typeof rawUrl !== 'string') return null
+  const trimmed = rawUrl.trim()
+  if (!trimmed.startsWith('https://') || /[\s\\]/.test(trimmed)) return null
+  try {
+    const parsed = new URL(trimmed)
+    if (parsed.protocol !== 'https:' || !parsed.hostname || parsed.username || parsed.password) return null
+    return trimmed
+  } catch {
+    return null
+  }
+}
+
+function kindDisplayLabel(kind) {
+  switch (kind) {
+    case 'skill':
+      return 'Skill'
+    case 'expression':
+      return 'Expression'
+    case 'content':
+      return 'Content'
+    case 'plugin':
+      return 'Plugin'
+    case 'prompt':
+      return 'Prompt'
+    default:
+      return 'Scape'
+  }
+}
+
+async function copyTextToClipboard(text, successMessage) {
+  try {
+    await navigator.clipboard.writeText(text)
+    showToast(successMessage || 'Copied to clipboard.')
+  } catch {
+    showToast('Copy failed — select text manually.')
   }
 }
 
@@ -853,8 +904,9 @@ function renderAppStatus(status) {
       : 'Local Node · Off'
   }
 
-  // Space 2: Embedded Live Studio
+  // Space 4: Embedded Live Studio + Trying Prompt Banner
   renderStudio(studio)
+  renderStudioTryBanner(status.activeTryPrompt ?? null)
 
   // Space 5: Settings & Node
   const rustAvailable = Boolean(engine.rust.available)
@@ -972,10 +1024,14 @@ async function loadExplore() {
       if (items.length > 0) {
         const worksWrap = createEl('div', 'venue-works')
         for (const item of items) {
+          const itemKind = item.kind || 'scape'
           const row = createEl('div', 'work-row')
           const main = createEl('div', 'work-row-main')
           const rowHead = createEl('div', 'work-row-head')
           rowHead.appendChild(createEl('span', 'work-row-title', item.title || item.project || item.slug || 'Scape'))
+          rowHead.appendChild(createEl('span', 'badge badge-kind', kindDisplayLabel(itemKind)))
+          if (item.version) rowHead.appendChild(createEl('span', 'badge', `v${item.version}`))
+          if (item.license) rowHead.appendChild(createEl('span', 'badge', item.license))
           if (item.topic) rowHead.appendChild(createEl('span', 'badge', item.topic))
           main.appendChild(rowHead)
           if (item.note) main.appendChild(createEl('p', 'muted', item.note))
@@ -990,18 +1046,43 @@ async function loadExplore() {
           const hasLocator = Boolean(target.slug || target.releaseId || target.manifest)
 
           const actions = createEl('div', 'work-row-actions')
-          const playBtn = createEl('button', 'btn btn-primary', 'Play')
-          playBtn.type = 'button'
-          playBtn.disabled = !hasLocator
-          playBtn.addEventListener('click', () => void playExploreTarget(target))
+          if (itemKind === 'prompt') {
+            const tryBtn = createEl('button', 'btn btn-primary', 'Try')
+            tryBtn.type = 'button'
+            tryBtn.addEventListener('click', () => {
+              void stagePromptTry({
+                id: item.release || undefined,
+                title: item.title || undefined,
+                text: item.note || item.title || item.project || 'New Scape',
+              })
+            })
+            actions.appendChild(tryBtn)
+          } else if (itemKind !== 'scape') {
+            const libBtn = createEl('button', 'btn btn-primary', 'View in Library')
+            libBtn.type = 'button'
+            libBtn.addEventListener('click', () => {
+              libraryKindFilter = itemKind
+              librarySearchQuery = item.slug || item.title || ''
+              const searchInput = $('library-search-input')
+              if (searchInput) searchInput.value = librarySearchQuery
+              updateLibraryFilterPills()
+              setSpace('library')
+            })
+            actions.appendChild(libBtn)
+          } else {
+            const playBtn = createEl('button', 'btn btn-primary', 'Play')
+            playBtn.type = 'button'
+            playBtn.disabled = !hasLocator
+            playBtn.addEventListener('click', () => void playExploreTarget(target))
 
-          const inspectBtn = createEl('button', 'btn btn-secondary', 'Inspect')
-          inspectBtn.type = 'button'
-          inspectBtn.disabled = !hasLocator
-          inspectBtn.addEventListener('click', () => void inspectExploreTarget(target))
+            const inspectBtn = createEl('button', 'btn btn-secondary', 'Inspect')
+            inspectBtn.type = 'button'
+            inspectBtn.disabled = !hasLocator
+            inspectBtn.addEventListener('click', () => void inspectExploreTarget(target))
 
-          actions.appendChild(playBtn)
-          actions.appendChild(inspectBtn)
+            actions.appendChild(playBtn)
+            actions.appendChild(inspectBtn)
+          }
           row.appendChild(actions)
           worksWrap.appendChild(row)
         }
@@ -1058,6 +1139,416 @@ async function loadExplore() {
         devCatalogGrid.appendChild(card)
       }
     }
+  }
+}
+
+/* ── Space 2: Library (Subscribed Venue Channels + Local Lockfile Attribution) ── */
+
+function setLibraryMode(mode) {
+  $('library-browse-view')?.classList.toggle('hidden', mode !== 'browse')
+  $('library-inspector-view')?.classList.toggle('hidden', mode !== 'inspect')
+}
+
+function updateLibraryFilterPills() {
+  document.querySelectorAll('[data-lib-kind]').forEach((btn) => {
+    btn.classList.toggle('is-active', btn.dataset.libKind === libraryKindFilter)
+  })
+}
+
+function openPackageInspector(pkg) {
+  inspectedPackage = pkg
+  setLibraryMode('inspect')
+
+  $('lib-insp-eyebrow').textContent = `${kindDisplayLabel(pkg.kind)} · Package Inspector`
+  $('lib-insp-title').textContent = pkg.title || pkg.name
+  $('lib-insp-slug').textContent = pkg.name
+  $('lib-insp-desc').textContent = pkg.description || 'No description provided.'
+  $('lib-insp-cmd').textContent = pkg.installCommand || `xpscapes pkg add ${pkg.name}`
+
+  const badges = $('lib-insp-badges')
+  clearChildren(badges)
+  badges.appendChild(createEl('span', 'badge badge-kind', kindDisplayLabel(pkg.kind)))
+  badges.appendChild(createEl('span', 'badge', `v${pkg.version}`))
+  if (pkg.runtime) badges.appendChild(createEl('span', 'badge', pkg.runtime))
+  badges.appendChild(createEl('span', 'badge', pkg.license))
+  if (pkg.installed) badges.appendChild(createEl('span', 'badge', 'Locked in Studio folder'))
+  if (pkg.venueTitle) badges.appendChild(createEl('span', 'badge', pkg.venueTitle))
+
+  const attrEl = $('lib-insp-attribution')
+  clearChildren(attrEl)
+  const primaryRow = createEl('div', 'list-item')
+  const primaryMain = createEl('div', 'list-item-main')
+  primaryMain.appendChild(createEl('span', 'list-item-title', pkg.attribution?.author || 'Independent Creator'))
+  primaryMain.appendChild(
+    createEl(
+      'span',
+      'muted',
+      pkg.attribution?.person ? `${pkg.license} · ${pkg.attribution.person}` : `License: ${pkg.license}`,
+    ),
+  )
+  primaryRow.appendChild(primaryMain)
+  attrEl.appendChild(primaryRow)
+
+  const sources = Array.isArray(pkg.attribution?.sources) ? pkg.attribution.sources : []
+  for (const src of sources) {
+    const row = createEl('div', 'list-item')
+    const main = createEl('div', 'list-item-main')
+    main.appendChild(createEl('span', 'list-item-title', src.label))
+    main.appendChild(createEl('span', 'muted', src.author ? `${src.author} · ${src.license}` : src.license))
+    row.appendChild(main)
+    const safeUrl = safeHttpsLink(src.url)
+    if (safeUrl) {
+      const link = createEl('a', 'ext-link', 'Source ↗')
+      link.href = safeUrl
+      link.target = '_blank'
+      link.rel = 'noreferrer'
+      row.appendChild(link)
+    }
+    attrEl.appendChild(row)
+  }
+
+  const refsEl = $('lib-insp-references')
+  clearChildren(refsEl)
+  const refs = Array.isArray(pkg.references) ? pkg.references : []
+  if (!refs.length) {
+    refsEl.appendChild(createEl('div', 'empty-inline', 'No external references declared in this package.'))
+  } else {
+    for (const ref of refs) {
+      const row = createEl('div', 'list-item')
+      const main = createEl('div', 'list-item-main')
+      main.appendChild(createEl('span', 'list-item-title', ref.title))
+      const metaParts = [ref.kind]
+      if (ref.publisher) metaParts.push(ref.publisher)
+      if (ref.notes) metaParts.push(ref.notes)
+      if (ref.ref) metaParts.push(ref.ref)
+      main.appendChild(createEl('span', 'muted', metaParts.join(' · ')))
+      row.appendChild(main)
+      if (ref.kind !== 'package') {
+        const safeUrl = safeHttpsLink(ref.url)
+        if (safeUrl) {
+          const link = createEl('a', 'ext-link', 'Open ↗')
+          link.href = safeUrl
+          link.target = '_blank'
+          link.rel = 'noreferrer'
+          row.appendChild(link)
+        }
+      }
+      refsEl.appendChild(row)
+    }
+  }
+
+  const pinsEl = $('lib-insp-pins')
+  clearChildren(pinsEl)
+  const pinPairs = [
+    ['Install Reference', pkg.installRef || pkg.name],
+    ['Package ID', pkg.pkgId || '—'],
+    ['Release Statement', pkg.releaseId || '—'],
+    ['Tree Digest', pkg.tree || '—'],
+    ['Manifest Digest', pkg.manifestDigest || '—'],
+  ]
+  for (const [label, value] of pinPairs) {
+    const cell = createEl('div', 'kv-cell')
+    cell.appendChild(createEl('span', 'stat-label', label))
+    cell.appendChild(createEl('span', 'mono', value))
+    pinsEl.appendChild(cell)
+  }
+}
+
+function renderLibraryGrid() {
+  const data = latestLibrary
+  const grid = $('library-packages-grid')
+  if (!grid) return
+  clearChildren(grid)
+
+  if (!data) {
+    grid.appendChild(createEl('div', 'empty-card', 'Loading Library…'))
+    return
+  }
+
+  const combined = libraryKindFilter === 'installed' ? [...data.installed] : [...data.installed, ...data.available]
+  const seen = new Set()
+  const deduped = []
+  for (const pkg of combined) {
+    const key = `${pkg.name}:${pkg.version}:${pkg.installed ? 'i' : 'a'}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    deduped.push(pkg)
+  }
+
+  const needle = librarySearchQuery.trim().toLowerCase()
+  const filtered = deduped.filter((pkg) => {
+    if (libraryKindFilter !== 'all' && libraryKindFilter !== 'installed' && pkg.kind !== libraryKindFilter) {
+      return false
+    }
+    if (!needle) return true
+    const hay = [
+      pkg.title,
+      pkg.name,
+      pkg.description,
+      pkg.license,
+      pkg.attribution?.author || '',
+      pkg.venueTitle || '',
+      ...(pkg.tags || []),
+    ]
+      .join(' ')
+      .toLowerCase()
+    return hay.includes(needle)
+  })
+
+  if (!filtered.length) {
+    grid.appendChild(
+      createEl(
+        'div',
+        'empty-card',
+        deduped.length === 0
+          ? 'No packages locked in your active Studio folder or published in this Venue channel yet. Scaffold one with: xpscapes pkg init --kind skill'
+          : 'No packages match your current filter.',
+      ),
+    )
+    return
+  }
+
+  for (const pkg of filtered) {
+    const card = createEl('div', 'card scape-card')
+    const top = createEl('div', '')
+    const badges = createEl('div', 'pill-wrap')
+    badges.appendChild(createEl('span', 'badge badge-kind', kindDisplayLabel(pkg.kind)))
+    badges.appendChild(createEl('span', 'badge', `v${pkg.version}`))
+    badges.appendChild(createEl('span', 'badge', pkg.license))
+    if (pkg.installed) badges.appendChild(createEl('span', 'badge', 'Installed'))
+    top.appendChild(badges)
+
+    top.appendChild(createEl('h3', '', pkg.title || pkg.name))
+    top.appendChild(createEl('p', 'mono muted', pkg.name))
+    if (pkg.description) top.appendChild(createEl('p', 'muted', pkg.description))
+    top.appendChild(
+      createEl(
+        'p',
+        'muted',
+        `By ${pkg.attribution?.author || 'Creator'}${pkg.venueTitle ? ` · ${pkg.venueTitle}` : ''}`,
+      ),
+    )
+    card.appendChild(top)
+
+    const actions = createEl('div', 'scape-card-actions')
+    const inspectBtn = createEl('button', 'btn btn-primary', 'Inspect')
+    inspectBtn.type = 'button'
+    inspectBtn.addEventListener('click', () => openPackageInspector(pkg))
+
+    const copyBtn = createEl('button', 'btn btn-secondary', 'Copy CLI')
+    copyBtn.type = 'button'
+    copyBtn.addEventListener('click', () => void copyTextToClipboard(pkg.installCommand, 'Copied pkg add command.'))
+
+    actions.appendChild(inspectBtn)
+    actions.appendChild(copyBtn)
+    card.appendChild(actions)
+    grid.appendChild(card)
+  }
+}
+
+async function loadLibrary() {
+  try {
+    const data = await requestJson('/api/desktop/library')
+    latestLibrary = data
+    const meta = $('library-source-meta')
+    if (meta) {
+      meta.textContent = `${data.label}${data.activeNodeUrl ? ` · ${data.activeNodeUrl}` : ''} · ${data.installed.length} locked · ${data.available.length} from channels`
+    }
+
+    const attrCard = $('library-attribution-card')
+    const attrSummary = $('library-attribution-summary')
+    const installedCount = $('library-installed-count')
+    const rollup = data.attributions
+    const hasRollup =
+      rollup &&
+      (rollup.creators.length > 0 ||
+        rollup.licenses.length > 0 ||
+        rollup.references.length > 0 ||
+        data.installed.length > 0)
+    if (attrCard && attrSummary) {
+      attrCard.classList.toggle('hidden', !hasRollup)
+      if (installedCount) installedCount.textContent = `${data.installed.length} locked`
+      clearChildren(attrSummary)
+      if (hasRollup) {
+        const creatorsTile = createEl('div', 'stat-cell')
+        creatorsTile.appendChild(createEl('span', 'stat-label', 'Credited Creators'))
+        creatorsTile.appendChild(
+          createEl('span', 'muted', rollup.creators.length ? rollup.creators.map((c) => c.author).join(', ') : '—'),
+        )
+        const licensesTile = createEl('div', 'stat-cell')
+        licensesTile.appendChild(createEl('span', 'stat-label', 'Licenses'))
+        licensesTile.appendChild(createEl('span', 'mono', rollup.licenses.length ? rollup.licenses.join(', ') : '—'))
+        const refsTile = createEl('div', 'stat-cell')
+        refsTile.appendChild(createEl('span', 'stat-label', 'Sources & References'))
+        refsTile.appendChild(createEl('span', 'stat-value', String(rollup.sources.length + rollup.references.length)))
+        attrSummary.appendChild(creatorsTile)
+        attrSummary.appendChild(licensesTile)
+        attrSummary.appendChild(refsTile)
+      }
+    }
+
+    renderLibraryGrid()
+  } catch (error) {
+    const grid = $('library-packages-grid')
+    if (grid) {
+      clearChildren(grid)
+      grid.appendChild(
+        createEl('div', 'empty-card', error instanceof Error ? error.message : 'Could not load Library.'),
+      )
+    }
+  }
+}
+
+/* ── Space 3: Prompts (Local Notebook + Channel Prompts + 1-Click Studio Try Handoff) ── */
+
+function renderStudioTryBanner(handoff) {
+  const banner = $('studio-try-banner')
+  if (!banner) return
+  if (!handoff || !handoff.text) {
+    banner.classList.add('hidden')
+    return
+  }
+  banner.classList.remove('hidden')
+  $('studio-try-title').textContent = handoff.title || 'Fresh Scape from Prompt'
+  $('studio-try-text').textContent = handoff.text
+  const skillsWrap = $('studio-try-skills')
+  clearChildren(skillsWrap)
+  const refs = [...(handoff.skills || []), ...(handoff.packages || [])]
+  for (const ref of refs) {
+    skillsWrap.appendChild(createEl('span', 'badge mono', ref))
+  }
+}
+
+async function stagePromptTry(payload) {
+  try {
+    const res = await requestJson('/api/desktop/prompts/try', {
+      method: 'POST',
+      body: payload,
+    })
+    renderStudioTryBanner(res.activeTry)
+    if (latestStatus) latestStatus.activeTryPrompt = res.activeTry
+    setSpace('studio')
+    showToast('Prompt staged in Studio — start or open Studio to build from scratch.')
+  } catch (error) {
+    showToast(error instanceof Error ? error.message : 'Could not stage prompt.')
+  }
+}
+
+function renderPromptCard(item) {
+  const card = createEl('div', 'card scape-card')
+  const top = createEl('div', '')
+  const head = createEl('div', 'card-head')
+  const badges = createEl('div', 'pill-wrap')
+  badges.appendChild(createEl('span', 'badge badge-kind', item.source === 'local' ? item.visibility : 'Channel'))
+  if (item.channelTitle) badges.appendChild(createEl('span', 'badge', item.channelTitle))
+  head.appendChild(badges)
+  if (item.source === 'local') {
+    const delBtn = createEl('button', 'btn btn-secondary', 'Delete')
+    delBtn.type = 'button'
+    delBtn.addEventListener('click', () => void deleteLocalPrompt(item.id))
+    head.appendChild(delBtn)
+  }
+  top.appendChild(head)
+
+  if (item.title) top.appendChild(createEl('h3', '', item.title))
+  top.appendChild(createEl('p', 'prompt-body', item.text))
+
+  const refs = [...(item.skills || []), ...(item.packages || [])]
+  if (refs.length) {
+    const refWrap = createEl('div', 'pill-wrap')
+    for (const ref of refs) refWrap.appendChild(createEl('span', 'badge mono', ref))
+    top.appendChild(refWrap)
+  }
+
+  if (Array.isArray(item.tags) && item.tags.length) {
+    const tagWrap = createEl('div', 'pill-wrap')
+    for (const tag of item.tags) tagWrap.appendChild(createEl('span', 'badge', `#${tag}`))
+    top.appendChild(tagWrap)
+  }
+  card.appendChild(top)
+
+  const actions = createEl('div', 'scape-card-actions')
+  const tryBtn = createEl('button', 'btn btn-primary', 'Try')
+  tryBtn.type = 'button'
+  tryBtn.addEventListener('click', () => {
+    void stagePromptTry({
+      id: item.id,
+      title: item.title || undefined,
+      text: item.text,
+      skills: item.skills || [],
+      packages: item.packages || [],
+    })
+  })
+  actions.appendChild(tryBtn)
+
+  if (item.attachment?.slug || item.attachment?.release) {
+    const playBtn = createEl('button', 'btn btn-secondary', 'Play Scape')
+    playBtn.type = 'button'
+    playBtn.addEventListener('click', () => {
+      void playExploreTarget({
+        title: item.attachment.title || item.title || 'Attached Scape',
+        slug: item.attachment.slug || undefined,
+        releaseId: item.attachment.release || undefined,
+        manifest: item.attachment.manifest || undefined,
+      })
+    })
+    actions.appendChild(playBtn)
+  }
+
+  card.appendChild(actions)
+  return card
+}
+
+async function loadPrompts() {
+  try {
+    const data = await requestJson('/api/desktop/prompts')
+    latestPrompts = data
+    renderStudioTryBanner(data.activeTry ?? null)
+
+    const localGrid = $('prompts-local-grid')
+    if (localGrid) {
+      clearChildren(localGrid)
+      if (!data.local.length) {
+        localGrid.appendChild(
+          createEl('div', 'empty-card', 'No saved prompts yet. Draft one above and save or click Try.'),
+        )
+      } else {
+        for (const item of data.local) localGrid.appendChild(renderPromptCard(item))
+      }
+    }
+
+    const channelMeta = $('prompts-channel-meta')
+    if (channelMeta) {
+      channelMeta.textContent = `${data.label}${data.activeNodeUrl ? ` · ${data.activeNodeUrl}` : ''} · ${data.channel.length} prompts`
+    }
+
+    const channelGrid = $('prompts-channel-grid')
+    if (channelGrid) {
+      clearChildren(channelGrid)
+      if (!data.channel.length) {
+        channelGrid.appendChild(createEl('div', 'empty-card', 'No signed prompts published in this Venue channel yet.'))
+      } else {
+        for (const item of data.channel) channelGrid.appendChild(renderPromptCard(item))
+      }
+    }
+  } catch (error) {
+    const channelGrid = $('prompts-channel-grid')
+    if (channelGrid) {
+      clearChildren(channelGrid)
+      channelGrid.appendChild(
+        createEl('div', 'empty-card', error instanceof Error ? error.message : 'Could not load Prompts.'),
+      )
+    }
+  }
+}
+
+async function deleteLocalPrompt(id) {
+  try {
+    await requestJson(`/api/desktop/prompts/${encodeURIComponent(id)}`, { method: 'DELETE' })
+    showToast('Removed prompt from local notebook.')
+    await loadPrompts()
+  } catch (error) {
+    showToast(error instanceof Error ? error.message : 'Could not delete prompt.')
   }
 }
 
@@ -1265,6 +1756,116 @@ function wireEvents() {
   $('inspector-back-btn')?.addEventListener('click', () => setExploreMode('browse'))
   $('inspector-play-btn')?.addEventListener('click', () => {
     if (activeExploreTarget) void playExploreTarget(activeExploreTarget)
+  })
+
+  // Space 2: Library filter pills, search, and inspector controls
+  $('library-refresh-btn')?.addEventListener('click', () => void loadLibrary())
+  document.querySelectorAll('[data-lib-kind]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      libraryKindFilter = btn.dataset.libKind || 'all'
+      updateLibraryFilterPills()
+      renderLibraryGrid()
+    })
+  })
+  $('library-search-input')?.addEventListener('input', (event) => {
+    librarySearchQuery = event.target?.value ?? ''
+    renderLibraryGrid()
+  })
+  $('lib-insp-back-btn')?.addEventListener('click', () => setLibraryMode('browse'))
+  $('lib-insp-copy-btn')?.addEventListener('click', () => {
+    if (inspectedPackage) {
+      void copyTextToClipboard(inspectedPackage.installCommand, 'Copied pkg add command.')
+    }
+  })
+
+  // Space 3: Prompts notebook & 1-click Studio Try handoff
+  $('prompts-refresh-btn')?.addEventListener('click', () => void loadPrompts())
+  document.querySelectorAll('[data-prompt-vis]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      promptVisibility = btn.dataset.promptVis || 'private'
+      document.querySelectorAll('[data-prompt-vis]').forEach((b) => {
+        b.classList.toggle('is-active', b.dataset.promptVis === promptVisibility)
+      })
+    })
+  })
+  $('prompt-composer-form')?.addEventListener('submit', async (event) => {
+    event.preventDefault()
+    const errEl = $('prompt-form-error')
+    errEl?.classList.add('hidden')
+    const title = $('prompt-title-input')?.value.trim() || undefined
+    const text = $('prompt-text-input')?.value ?? ''
+    const tagsRaw = $('prompt-tags-input')?.value ?? ''
+    const skillsRaw = $('prompt-skills-input')?.value ?? ''
+    try {
+      await requestJson('/api/desktop/prompts', {
+        method: 'POST',
+        body: {
+          title,
+          text,
+          tags: tagsRaw ? tagsRaw.split(/[,\s]+/).filter(Boolean) : [],
+          skills: skillsRaw
+            ? skillsRaw
+                .split(',')
+                .map((s) => s.trim())
+                .filter(Boolean)
+            : [],
+          visibility: promptVisibility,
+        },
+      })
+      if ($('prompt-title-input')) $('prompt-title-input').value = ''
+      if ($('prompt-text-input')) $('prompt-text-input').value = ''
+      if ($('prompt-tags-input')) $('prompt-tags-input').value = ''
+      if ($('prompt-skills-input')) $('prompt-skills-input').value = ''
+      showToast('Prompt saved to local notebook.')
+      await loadPrompts()
+    } catch (error) {
+      if (errEl) {
+        errEl.textContent = error instanceof Error ? error.message : 'Could not save prompt.'
+        errEl.classList.remove('hidden')
+      }
+    }
+  })
+  $('prompt-try-draft-btn')?.addEventListener('click', () => {
+    const text = $('prompt-text-input')?.value.trim() ?? ''
+    if (!text) {
+      showToast('Write a prompt first to try it in Studio.')
+      $('prompt-text-input')?.focus()
+      return
+    }
+    const title = $('prompt-title-input')?.value.trim() || undefined
+    const skillsRaw = $('prompt-skills-input')?.value ?? ''
+    void stagePromptTry({
+      title,
+      text,
+      skills: skillsRaw
+        ? skillsRaw
+            .split(',')
+            .map((s) => s.trim())
+            .filter(Boolean)
+        : [],
+    })
+  })
+
+  // Space 4: Studio Try Banner actions
+  $('studio-try-copy-btn')?.addEventListener('click', () => {
+    const text = latestStatus?.activeTryPrompt?.text || latestPrompts?.activeTry?.text || ''
+    if (text) void copyTextToClipboard(text, 'Prompt copied.')
+  })
+  $('studio-try-open-btn')?.addEventListener('click', () => {
+    if (!latestStatus?.studio?.studioServer?.running) {
+      void startLiveStudio(false)
+    } else {
+      showToast('Live Studio is ready below.')
+    }
+  })
+  $('studio-try-dismiss-btn')?.addEventListener('click', async () => {
+    try {
+      await requestJson('/api/desktop/prompts/try', { method: 'DELETE' })
+      renderStudioTryBanner(null)
+      if (latestStatus) latestStatus.activeTryPrompt = null
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : 'Could not dismiss prompt banner.')
+    }
   })
 
   // Space 2: Embedded Live Studio & Folder Switcher

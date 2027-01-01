@@ -6,6 +6,8 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { OFFICIAL_NODES, findOfficialNode } from '../_domain/official-nodes'
 import { findRepoSlugForRelease, repoSlug, scapeHref } from '../_domain/scape-route'
 import { formatVenueExpiry, isSystemRepo, matchVenueRelease, mergeVenues, shortCuratorId } from '../_domain/venues-view'
+import { kindLabel, libraryHref } from '@/modules/library/_domain/library'
+import { buildTryPromptHref } from '@/modules/prompts/_domain/prompts'
 import { readCatalog, type Catalog } from '../_services/catalog'
 import { nodeApi } from '../_services/node-api'
 import { nodeStatus } from '../_services/status'
@@ -584,6 +586,7 @@ export default function Explorer({ recovery, showRecovery, toggleRecovery }: Pro
 
                     <div className={styles.venueItemGrid}>
                       {venue.items.map((item) => {
+                        const artifactKind = item.kind ?? 'scape'
                         const matched = matchVenueRelease(catalog, item)
                         const slug = matched ? findRepoSlugForRelease(catalog, matched.release) : undefined
                         const matchedRepo = slug ? catalog.repos.find((r) => repoSlug(r) === slug) : undefined
@@ -597,19 +600,39 @@ export default function Explorer({ recovery, showRecovery, toggleRecovery }: Pro
                         const inspectUrl = slug
                           ? scapeHref({ slug, origin: catalog.origin, mode: 'inspect', releaseId: releaseParam })
                           : undefined
+                        const tryUrl =
+                          artifactKind === 'prompt'
+                            ? buildTryPromptHref({
+                                prompt: item.note ?? item.title ?? item.project,
+                                title: item.title ?? item.project,
+                              })
+                            : undefined
+                        const libraryUrl =
+                          artifactKind !== 'scape' && artifactKind !== 'prompt'
+                            ? libraryHref({
+                                query: item.slug ?? item.title ?? item.project,
+                                kind: artifactKind,
+                                origin: catalog.origin,
+                              })
+                            : undefined
 
                         return (
                           <div key={item.release} className={styles.venueItemCard}>
                             <div className={styles.cardTopRow}>
-                              {item.topic ? (
-                                <span className={styles.topicPill}>
-                                  <bdi>{item.topic}</bdi>
-                                </span>
-                              ) : (
-                                <span className={styles.branchChip}>
-                                  <bdi>{item.branch}</bdi>
-                                </span>
-                              )}
+                              <div className={styles.cardPillGroup}>
+                                {item.kind && <span className={styles.kindPill}>{kindLabel(item.kind)}</span>}
+                                {item.topic ? (
+                                  <span className={styles.topicPill}>
+                                    <bdi>{item.topic}</bdi>
+                                  </span>
+                                ) : !item.kind ? (
+                                  <span className={styles.branchChip}>
+                                    <bdi>{item.branch}</bdi>
+                                  </span>
+                                ) : null}
+                                {item.version && <span className={styles.branchChip}>v{item.version}</span>}
+                                {item.license && <span className={styles.branchChip}>{item.license}</span>}
+                              </div>
                               {matched && <span className={styles.seqMeta}>Release #{matched.release.sequence}</span>}
                             </div>
 
@@ -628,7 +651,29 @@ export default function Explorer({ recovery, showRecovery, toggleRecovery }: Pro
                             </p>
 
                             <div className={styles.cardActions}>
-                              {matched && playUrl && inspectUrl ? (
+                              {artifactKind === 'prompt' && tryUrl ? (
+                                <>
+                                  <Link href={tryUrl} className={styles.primaryBtn}>
+                                    Try from scratch →
+                                  </Link>
+                                  {inspectUrl && (
+                                    <Link href={inspectUrl} className={styles.secondaryBtn}>
+                                      Inspect
+                                    </Link>
+                                  )}
+                                </>
+                              ) : libraryUrl ? (
+                                <>
+                                  <Link href={libraryUrl} className={styles.primaryBtn}>
+                                    View in Library →
+                                  </Link>
+                                  {inspectUrl && (
+                                    <Link href={inspectUrl} className={styles.secondaryBtn}>
+                                      Inspect
+                                    </Link>
+                                  )}
+                                </>
+                              ) : matched && playUrl && inspectUrl ? (
                                 <>
                                   {!matched.isSystem && (
                                     <Link href={playUrl} className={styles.primaryBtn}>
@@ -639,7 +684,7 @@ export default function Explorer({ recovery, showRecovery, toggleRecovery }: Pro
                                     href={inspectUrl}
                                     className={matched.isSystem ? styles.primaryBtn : styles.secondaryBtn}
                                   >
-                                    Inspect files
+                                    Inspect
                                   </Link>
                                 </>
                               ) : (

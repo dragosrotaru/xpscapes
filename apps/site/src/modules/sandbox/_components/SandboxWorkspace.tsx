@@ -12,6 +12,7 @@ import {
 } from 'react'
 import { Icon, Star } from '@/app/Icons'
 import { Player } from '@/modules/player/_components/Player'
+import { parseTryPromptParams, type TryPromptPayload } from '@/modules/prompts/_domain/prompts'
 import {
   MAX_ENTRY_BYTES,
   STARTERS,
@@ -167,6 +168,7 @@ export function SandboxWorkspace() {
   const [aiPrompt, setAiPrompt] = useState('')
   const [aiBusy, setAiBusy] = useState(false)
   const [aiError, setAiError] = useState('')
+  const [tryPromptBanner, setTryPromptBanner] = useState<TryPromptPayload | null>(null)
   const [variants, setVariants] = useState<VariantResult[]>([])
   const [appliedVariantKey, setAppliedVariantKey] = useState<string | null>(null)
 
@@ -204,6 +206,21 @@ export function SandboxWorkspace() {
   }, [copiedId])
 
   useEffect(() => () => aiAbortRef.current?.abort(), [])
+
+  // Detect 1-click "Try" prompt handoff (?prompt=...&title=...&skills=...) on mount:
+  // starts a brand-new Blank Scape from scratch and pre-loads the AI composer.
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const payload = parseTryPromptParams(window.location.search)
+    if (!payload) return
+    const blankWs = createWorkspace('blank')
+    setWs(blankWs)
+    setLastStarter('blank')
+    setSelectedPath(preferredEntry(blankWs))
+    setAiOpen(true)
+    setAiPrompt(payload.prompt)
+    setTryPromptBanner(payload)
+  }, [])
 
   function commitWorkspace(next: WorkspaceState, nextSelected?: string) {
     setWs(next)
@@ -764,6 +781,33 @@ export function SandboxWorkspace() {
           </div>
         )}
       </div>
+
+      {tryPromptBanner && (
+        <section className="sandbox-try-banner" aria-label="Trying prompt from scratch">
+          <div className="sandbox-try-copy">
+            <span className="sandbox-try-eyebrow">
+              Trying prompt from scratch{tryPromptBanner.title ? ` · ${tryPromptBanner.title}` : ''}
+            </span>
+            <p>Trying prompt from scratch — pick your AI or edit and generate your own original Scape.</p>
+            {tryPromptBanner.skills.length > 0 && (
+              <div className="sandbox-try-skills">
+                {tryPromptBanner.skills.map((skill) => (
+                  <span key={skill} className="sandbox-meta-chip">
+                    {skill}
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+          <button
+            type="button"
+            className="sandbox-btn sandbox-btn-small sandbox-btn-subtle"
+            onClick={() => setTryPromptBanner(null)}
+          >
+            Dismiss
+          </button>
+        </section>
+      )}
 
       {globalError && (
         <p className="sandbox-banner sandbox-banner-error" role="alert">

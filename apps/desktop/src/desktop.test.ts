@@ -1,5 +1,5 @@
 import { createHmac } from 'node:crypto'
-import { chmodSync, mkdtempSync, mkdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdtempSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createServer, request as httpRequest, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -76,6 +76,25 @@ async function desktopPost(app: RunningDesktopApp, path: string, body: Record<st
       'Content-Length': String(Buffer.byteLength(payload)),
     },
     body: payload,
+  })
+  return {
+    status: res.status,
+    headers: res.headers,
+    json: JSON.parse(res.text) as Record<string, unknown>,
+  }
+}
+
+async function desktopDelete(app: RunningDesktopApp, path: string) {
+  const res = await rawHttp({
+    port: app.port,
+    path,
+    method: 'DELETE',
+    headers: {
+      Host: `127.0.0.1:${app.port}`,
+      Origin: `http://127.0.0.1:${app.port}`,
+      'Sec-Fetch-Site': 'same-origin',
+      'X-XP-Token': app.csrfToken,
+    },
   })
   return {
     status: res.status,
@@ -1290,6 +1309,350 @@ process.on('SIGINT', stop);
     expect((stoppedRust.json.localNode as Record<string, unknown>).running).toBe(false)
     expect((stoppedRust.json.localNode as Record<string, unknown>).engine).toBeNull()
     await expect(fetch(`${rustUrl}/api/v1/health`)).rejects.toThrow()
+  })
+
+  it('serves GET /api/desktop/library with local lockfile attribution roll-up, remote /api/v1/packages, graceful 404 fallback, and 302 redirect/SSRF refusal', async () => {
+    const authorA = 'keylog1:' + 'a'.repeat(64)
+    const authorB = 'keylog1:' + 'b'.repeat(64)
+    const venueId = 'venue1:' + 'c'.repeat(64)
+    const pkgId = 'pkg1:' + 'd'.repeat(64)
+    const releaseA = 'stmt1:' + '1'.repeat(64)
+    const treeA = 'tree1:' + '2'.repeat(64)
+    const manifestA = 'sha256:' + '3'.repeat(64)
+
+    // Create a local Scape folder with xpscapes.pkg.json and xpscapes.lock.json
+    const scapeDir = join(makeHome(), 'studio-lib-scape')
+    mkdirSync(join(scapeDir, 'content'), { recursive: true })
+    writeFileSync(join(scapeDir, 'scape.pal'), '(scape "Library Studio" :language 2)\n', 'utf8')
+    writeFileSync(
+      join(scapeDir, 'xpscapes.pkg.json'),
+      JSON.stringify(
+        {
+          format: 'xpscapes-pkg@1',
+          name: 'library-studio',
+          kind: 'scape',
+          version: '1.0.0',
+          title: 'Library Studio',
+          description: 'Studio project exercising attribution roll-up.',
+          runtime: 'pal',
+          license: 'CC-BY-4.0',
+          attribution: { author: 'Maya Composer', person: authorA },
+          references: [{ kind: 'docs', title: 'Rig Notes', url: 'https://docs.example.org/rig' }],
+        },
+        null,
+        2,
+      ),
+      'utf8',
+    )
+    writeFileSync(
+      join(scapeDir, 'xpscapes.lock.json'),
+      JSON.stringify(
+        {
+          format: 'xpscapes-lock@1',
+          channels: { xpscapes: { venue: venueId, label: 'Official Venue' } },
+          packages: [
+            {
+              ref: '@xpscapes/digitakt-midi',
+              name: 'digitakt-midi',
+              kind: 'skill',
+              version: '1.2.0',
+              author: authorB,
+              release: releaseA,
+              tree: treeA,
+              manifest: manifestA,
+              license: 'CC0-1.0',
+              channel: 'xpscapes',
+              venue: venueId,
+              attribution: {
+                author: 'Nadia Hardware',
+                person: authorB,
+                sources: [
+                  {
+                    label: 'MIDI 1.0 Specification',
+                    url: 'https://midi.org/specs',
+                    license: 'external-reference',
+                  },
+                ],
+              },
+            },
+          ],
+        },
+        null,
+        2,
+      ),
+      'utf8',
+    )
+
+    // Mock rich node serving /api/v1/catalog, /api/v1/venues, and /api/v1/packages (with an unsafe reference to be filtered!)
+    const richNodeUrl = await startMockHttp((req, res) => {
+      if (req.url === '/api/v1/catalog') {
+        res.writeHead(200, { 'Content-Type': 'application/json' })
+        res.end(JSON.stringify({ protocol: 'xpscapes-node@1', repos: [], releases: [] }))
+        return
+      }
+      if (req.url === '/api/v1/venues') {
+        res.writeHead(200, { 'Content-Type': 'application/json' })
+        res.end(JSON.stringify({ venues: [] }))
+        return
+      }
+      if (req.url === '/api/v1/packages') {
+        res.writeHead(200, { 'Content-Type': 'application/json' })
+        res.end(
+          JSON.stringify({
+            packages: [
+              {
+                id: releaseA,
+                package: pkgId,
+                tree: treeA,
+                author: authorB,
+                manifest: {
+                  format: 'xpscapes-pkg@1',
+                  name: 'acid-bassline',
+                  kind: 'expression',
+                  version: '1.0.0',
+                  title: 'Acid Bassline Voice',
+                  description: 'Resonant Pal Lisp synth voice.',
+                  runtime: 'pal',
+                  license: 'MIT',
+                  attribution: { author: 'Kai Synth', person: authorB },
+                  references: [
+                    { kind: 'manual', title: 'Safe HTTPS Manual', url: 'https://example.org/manual.pdf' },
+                    { kind: 'docs', title: 'Unsafe JS Link', url: 'javascript:alert(1)' },
+                  ],
+                },
+              },
+            ],
+          }),
+        )
+        return
+      }
+      res.writeHead(404)
+      res.end()
+    })
+
+    const app = await bootApp()
+    expect((await desktopPost(app, '/api/desktop/studio/open', { path: scapeDir })).status).toBe(200)
+    expect((await desktopPost(app, '/api/desktop/node-mode', { mode: 'custom', customUrl: richNodeUrl })).status).toBe(
+      200,
+    )
+
+    const libRes = await desktopGet(app, '/api/desktop/library')
+    expect(libRes.status).toBe(200)
+    const lib = JSON.parse(libRes.text) as Record<string, unknown>
+    expect(lib.reachable).toBe(true)
+
+    const installed = lib.installed as Array<Record<string, unknown>>
+    expect(installed).toHaveLength(1)
+    expect(installed[0]?.name).toBe('digitakt-midi')
+
+    const attributions = lib.attributions as Record<string, unknown>
+    const creators = attributions.creators as Array<Record<string, unknown>>
+    expect(creators.map((c) => c.author)).toEqual(['Maya Composer', 'Nadia Hardware'])
+    expect(attributions.licenses).toEqual(['CC-BY-4.0', 'CC0-1.0', 'external-reference'])
+
+    const available = lib.available as Array<Record<string, unknown>>
+    expect(available).toHaveLength(1)
+    expect(available[0]?.name).toBe('acid-bassline')
+    const refs = available[0]?.references as Array<Record<string, unknown>>
+    expect(refs).toHaveLength(1)
+    expect(refs[0]?.url).toBe('https://example.org/manual.pdf')
+
+    // Graceful 404 fallback on older node without /api/v1/packages
+    const legacyNodeUrl = await startMockHttp((req, res) => {
+      if (req.url === '/api/v1/catalog') {
+        res.writeHead(200, { 'Content-Type': 'application/json' })
+        res.end(JSON.stringify({ protocol: 'xpscapes-node@1', repos: [], releases: [] }))
+        return
+      }
+      if (req.url === '/api/v1/venues') {
+        res.writeHead(200, { 'Content-Type': 'application/json' })
+        res.end(JSON.stringify({ venues: [] }))
+        return
+      }
+      res.writeHead(404)
+      res.end()
+    })
+    expect(
+      (await desktopPost(app, '/api/desktop/node-mode', { mode: 'custom', customUrl: legacyNodeUrl })).status,
+    ).toBe(200)
+    const legacyRes = await desktopGet(app, '/api/desktop/library')
+    expect(legacyRes.status).toBe(200)
+    const legacyLib = JSON.parse(legacyRes.text) as Record<string, unknown>
+    expect(legacyLib.reachable).toBe(true)
+    expect(legacyLib.available).toEqual([])
+    expect((legacyLib.installed as unknown[]).length).toBe(1)
+
+    // 302 redirect / SSRF block: redirected /api/v1/packages must NEVER follow redirect to a second server!
+    let ssrfTargetHits = 0
+    const ssrfTargetUrl = await startMockHttp((_req, res) => {
+      ssrfTargetHits += 1
+      res.writeHead(200, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify({ packages: [{ name: 'leaked', kind: 'skill', version: '1.0.0', title: 'Leaked' }] }))
+    })
+    const redirectNodeUrl = await startMockHttp((req, res) => {
+      if (req.url === '/api/v1/packages') {
+        res.writeHead(302, { Location: `${ssrfTargetUrl}/api/v1/packages` })
+        res.end()
+        return
+      }
+      if (req.url === '/api/v1/catalog') {
+        res.writeHead(200, { 'Content-Type': 'application/json' })
+        res.end(JSON.stringify({ protocol: 'xpscapes-node@1', repos: [], releases: [] }))
+        return
+      }
+      if (req.url === '/api/v1/venues') {
+        res.writeHead(200, { 'Content-Type': 'application/json' })
+        res.end(JSON.stringify({ venues: [] }))
+        return
+      }
+      res.writeHead(404)
+      res.end()
+    })
+    expect(
+      (await desktopPost(app, '/api/desktop/node-mode', { mode: 'custom', customUrl: redirectNodeUrl })).status,
+    ).toBe(200)
+    const redirectRes = await desktopGet(app, '/api/desktop/library')
+    expect(redirectRes.status).toBe(200)
+    expect((JSON.parse(redirectRes.text) as Record<string, unknown>).available).toEqual([])
+    expect(ssrfTargetHits).toBe(0)
+  })
+
+  it('persists local prompts with 0600 atomic writes, enforces validation & CSRF, merges channel prompts, and stages Studio Try handoff', async () => {
+    const channelNodeUrl = await startMockHttp((req, res) => {
+      if (req.url === '/api/v1/catalog') {
+        res.writeHead(200, { 'Content-Type': 'application/json' })
+        res.end(JSON.stringify({ protocol: 'xpscapes-node@1', repos: [], releases: [] }))
+        return
+      }
+      if (req.url === '/api/v1/venues') {
+        res.writeHead(200, { 'Content-Type': 'application/json' })
+        res.end(JSON.stringify({ venues: [] }))
+        return
+      }
+      if (req.url === '/api/v1/prompts') {
+        res.writeHead(200, { 'Content-Type': 'application/json' })
+        res.end(
+          JSON.stringify({
+            prompts: [
+              {
+                id: 'prompt1:' + 'e'.repeat(64),
+                record: {
+                  title: 'Solstice Drift',
+                  text: 'Warm generative horizon with slow harmonic drift.',
+                  author: 'keylog1:' + 'f'.repeat(64),
+                  tags: ['ambient'],
+                  skills: ['@xpscapes/harmonic-pad'],
+                  visibility: 'venue',
+                },
+              },
+            ],
+          }),
+        )
+        return
+      }
+      res.writeHead(404)
+      res.end()
+    })
+
+    const app = await bootApp()
+    expect(
+      (await desktopPost(app, '/api/desktop/node-mode', { mode: 'custom', customUrl: channelNodeUrl })).status,
+    ).toBe(200)
+
+    // Missing CSRF rejected on POST /api/desktop/prompts
+    const noCsrf = await rawHttp({
+      port: app.port,
+      path: '/api/desktop/prompts',
+      method: 'POST',
+      headers: {
+        Host: `127.0.0.1:${app.port}`,
+        Origin: `http://127.0.0.1:${app.port}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ text: 'Blocked without CSRF' }),
+    })
+    expect(noCsrf.status).toBe(403)
+
+    // Control chars, bidi chars, and oversized (>4000) prompt text rejected with 400
+    expect((await desktopPost(app, '/api/desktop/prompts', { text: '   ' })).status).toBe(400)
+    expect((await desktopPost(app, '/api/desktop/prompts', { text: 'Bad\u0007bell' })).status).toBe(400)
+    expect((await desktopPost(app, '/api/desktop/prompts', { text: 'Bidi\u202eoverride' })).status).toBe(400)
+    expect((await desktopPost(app, '/api/desktop/prompts', { text: 'x'.repeat(4001) })).status).toBe(400)
+
+    // Valid create returns 201 and writes 0600 prompts.json atomically
+    const created = await desktopPost(app, '/api/desktop/prompts', {
+      title: 'Midnight Tape Study',
+      text: 'Build a tactile tape loop with glowing amber oscilloscope rings.',
+      tags: ['ambient', 'tape'],
+      skills: ['@xpscapes/tape-delay'],
+      visibility: 'private',
+    })
+    expect(created.status).toBe(201)
+    const promptObj = created.json.prompt as Record<string, unknown>
+    const promptId = String(promptObj.id)
+    expect(promptId).toMatch(/^local-[0-9a-f]{16}$/)
+
+    const promptsFilePath = join(app.homeDir, 'desktop', 'prompts.json')
+    const promptsStat = statSync(promptsFilePath)
+    expect(promptsStat.mode & 0o777).toBe(0o600)
+
+    // GET /api/desktop/prompts combines local notebook + channel prompts
+    const listRes = await desktopGet(app, '/api/desktop/prompts')
+    expect(listRes.status).toBe(200)
+    const listJson = JSON.parse(listRes.text) as Record<string, unknown>
+    expect((listJson.local as Array<Record<string, unknown>>)[0]?.id).toBe(promptId)
+    expect((listJson.channel as Array<Record<string, unknown>>)[0]?.title).toBe('Solstice Drift')
+
+    // Stage Studio "Try from scratch" handoff and verify in /api/desktop/status + clear via DELETE
+    const staged = await desktopPost(app, '/api/desktop/prompts/try', {
+      id: promptId,
+      title: 'Midnight Tape Study',
+      text: 'Build a tactile tape loop with glowing amber oscilloscope rings.',
+      skills: ['@xpscapes/tape-delay'],
+    })
+    expect(staged.status).toBe(200)
+    expect((staged.json.activeTry as Record<string, unknown>).title).toBe('Midnight Tape Study')
+
+    const statusAfterTry = JSON.parse((await desktopGet(app, '/api/desktop/status')).text) as Record<string, unknown>
+    expect((statusAfterTry.activeTryPrompt as Record<string, unknown>).text).toContain('tactile tape loop')
+
+    const dismissed = await desktopDelete(app, '/api/desktop/prompts/try')
+    expect(dismissed.status).toBe(200)
+    expect(dismissed.json.activeTry).toBeNull()
+
+    // Delete local prompt cleanly (and second delete returns 404)
+    const deleted = await desktopDelete(app, `/api/desktop/prompts/${promptId}`)
+    expect(deleted.status).toBe(200)
+    const deletedAgain = await desktopDelete(app, `/api/desktop/prompts/${promptId}`)
+    expect(deletedAgain.status).toBe(404)
+  })
+
+  it('keeps Desktop UI assets free of XSS sinks, <details> accordions, blue buttons, and forbidden wording', () => {
+    const uiDir = join(REPO_ROOT, 'apps', 'desktop', 'ui')
+    const html = readFileSync(join(uiDir, 'index.html'), 'utf8')
+    const css = readFileSync(join(uiDir, 'styles.css'), 'utf8')
+    const js = readFileSync(join(uiDir, 'app.js'), 'utf8')
+
+    // Zero innerHTML / outerHTML / insertAdjacentHTML / eval / new Function in app.js
+    expect(js).not.toMatch(/\binnerHTML\b/)
+    expect(js).not.toMatch(/\bouterHTML\b/)
+    expect(js).not.toMatch(/\binsertAdjacentHTML\b/)
+    expect(js).not.toMatch(/\beval\s*\(/)
+    expect(js).not.toMatch(/\bnew\s+Function\b/)
+
+    // Zero <details> accordions in UI HTML
+    expect(html).not.toMatch(/<details\b/i)
+
+    // Zero blue button tokens in Desktop CSS
+    expect(css).not.toMatch(/#246bff/i)
+    expect(css).not.toMatch(/#0066ff/i)
+
+    // Zero forbidden brand/user wording across all Desktop UI assets
+    for (const content of [html, css, js]) {
+      expect(content).not.toMatch(/Unified App/i)
+      expect(content).not.toMatch(/Companion App/i)
+      expect(content).not.toMatch(/\bplayers\b/i)
+    }
   })
 })
 

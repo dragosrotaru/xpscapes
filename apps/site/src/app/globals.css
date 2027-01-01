@@ -1918,6 +1918,51 @@ input::file-selector-button {
   align-items: center;
   gap: 0.45rem;
 }
+.sandbox-try-banner {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.85rem;
+  flex-wrap: wrap;
+  padding: 0.85rem 1rem;
+  border-radius: 12px;
+  background: #0c0c10;
+  border: 1px solid rgba(193, 255, 0, 0.28);
+}
+.sandbox-try-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  flex: 1 1 260px;
+}
+.sandbox-try-copy p {
+  margin: 0;
+  font-size: 0.88rem;
+  color: #e9eaee;
+}
+.sandbox-try-eyebrow {
+  font: 600 0.72rem/1.3 var(--mono);
+  text-transform: uppercase;
+  letter-spacing: 0.09em;
+  color: #c1ff00;
+}
+.sandbox-try-skills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin-top: 0.15rem;
+}
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
 @media (max-width: 780px) {
   .sandbox-ai-grid {
     grid-template-columns: minmax(0, 1fr);

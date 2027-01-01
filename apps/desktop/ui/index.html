@@ -31,6 +31,28 @@
           class="nav-item"
           role="tab"
           aria-selected="false"
+          aria-controls="space-library"
+          data-space="library"
+        >
+          <span>Library</span>
+          <span class="nav-dot" aria-hidden="true"></span>
+        </button>
+        <button
+          type="button"
+          class="nav-item"
+          role="tab"
+          aria-selected="false"
+          aria-controls="space-prompts"
+          data-space="prompts"
+        >
+          <span>Prompts</span>
+          <span class="nav-dot" aria-hidden="true"></span>
+        </button>
+        <button
+          type="button"
+          class="nav-item"
+          role="tab"
+          aria-selected="false"
           aria-controls="space-studio"
           data-space="studio"
         >
@@ -230,7 +252,215 @@
         </div>
       </section>
 
-      <!-- SPACE 2: EMBEDDED FULL LIVE STUDIO & RIG PATCHBAY -->
+      <!-- SPACE 2: LIBRARY (VENUE CHANNELS + LOCAL LOCKFILE & ATTRIBUTION ROLL-UP) -->
+      <section id="space-library" class="space" role="tabpanel" aria-label="Library">
+        <div id="library-browse-view" class="space-flow">
+          <header class="page-head">
+            <div>
+              <p class="eyebrow">Library · Venue Channels</p>
+              <h1 class="page-title">Skills, Expressions &amp; Plugins</h1>
+              <p class="page-subtitle">
+                Inspect locked packages in your active Studio folder alongside signed artifacts distributed through your
+                active Venue channel.
+              </p>
+            </div>
+            <div class="head-actions">
+              <button type="button" id="library-refresh-btn" class="btn btn-secondary">Refresh</button>
+            </div>
+          </header>
+
+          <div class="card">
+            <div class="filter-bar">
+              <div class="pill-wrap" role="group" aria-label="Filter Library artifacts">
+                <button type="button" class="filter-pill is-active" data-lib-kind="all">All</button>
+                <button type="button" class="filter-pill" data-lib-kind="skill">Skills</button>
+                <button type="button" class="filter-pill" data-lib-kind="expression">Expressions</button>
+                <button type="button" class="filter-pill" data-lib-kind="content">Content</button>
+                <button type="button" class="filter-pill" data-lib-kind="plugin">Plugins</button>
+                <button type="button" class="filter-pill" data-lib-kind="installed">Installed</button>
+              </div>
+              <label class="sr-only" for="library-search-input">Search Library</label>
+              <input
+                type="search"
+                id="library-search-input"
+                class="input filter-search"
+                placeholder="Search skills, licenses, authors…"
+                autocomplete="off"
+              />
+            </div>
+            <p id="library-source-meta" class="muted">
+              Connecting to active channel and scanning active Studio folder…
+            </p>
+          </div>
+
+          <div id="library-attribution-card" class="card hidden">
+            <div class="card-head">
+              <div>
+                <p class="eyebrow">Active Studio Folder · Attribution Roll-up</p>
+                <h2>Locked Creators, Licenses &amp; References</h2>
+              </div>
+              <span id="library-installed-count" class="badge">0 installed</span>
+            </div>
+            <div id="library-attribution-summary" class="attribution-grid"></div>
+          </div>
+
+          <div class="section-block">
+            <div class="section-head">
+              <h2 id="library-list-heading">Available &amp; Installed Packages</h2>
+              <p class="muted">
+                Click Inspect on any package for full attribution, SPDX license, references, and CLI pin.
+              </p>
+            </div>
+            <div id="library-packages-grid" class="grid-two">
+              <div class="empty-card">Loading Library…</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Flat Obsidian Package Inspector Panel -->
+        <div id="library-inspector-view" class="space-flow hidden" aria-label="Package Inspector">
+          <header class="page-head">
+            <div>
+              <p id="lib-insp-eyebrow" class="eyebrow">Package Inspector</p>
+              <h1 id="lib-insp-title" class="page-title">Package</h1>
+              <p id="lib-insp-slug" class="mono muted">—</p>
+            </div>
+            <div class="head-actions">
+              <button type="button" id="lib-insp-back-btn" class="btn btn-secondary">&larr; Back to Library</button>
+            </div>
+          </header>
+
+          <div class="card">
+            <div id="lib-insp-badges" class="pill-wrap"></div>
+            <p id="lib-insp-desc" class="muted"></p>
+            <div class="install-row">
+              <code id="lib-insp-cmd" class="mono">xpscapes pkg add</code>
+              <button type="button" id="lib-insp-copy-btn" class="btn btn-primary">Copy Command</button>
+            </div>
+          </div>
+
+          <div class="grid-two">
+            <div class="card">
+              <div class="card-head">
+                <h2>Creator Attribution</h2>
+              </div>
+              <div id="lib-insp-attribution" class="list-stack"></div>
+            </div>
+
+            <div class="card">
+              <div class="card-head">
+                <h2>References</h2>
+              </div>
+              <div id="lib-insp-references" class="list-stack"></div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <h2>Cryptographic Pin</h2>
+            </div>
+            <div id="lib-insp-pins" class="kv-grid"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- SPACE 3: PROMPTS (LOCAL PRIVATE NOTEBOOK + CHANNEL PROMPTS + 1-CLICK TRY) -->
+      <section id="space-prompts" class="space" role="tabpanel" aria-label="Prompts">
+        <div class="space-flow">
+          <header class="page-head">
+            <div>
+              <p class="eyebrow">Prompts · Try From Scratch</p>
+              <h1 class="page-title">Creative Prompts</h1>
+              <p class="page-subtitle">
+                Keep private, circle, or venue prompt drafts in your local notebook (<code>0600</code> on disk) or
+                browse prompts from your active Venue channel. Hit <strong>Try</strong> to open Studio with a fresh
+                prompt banner.
+              </p>
+            </div>
+            <div class="head-actions">
+              <button type="button" id="prompts-refresh-btn" class="btn btn-secondary">Refresh</button>
+            </div>
+          </header>
+
+          <form id="prompt-composer-form" class="card">
+            <div class="card-head">
+              <div>
+                <p class="eyebrow">Local Prompt Notebook</p>
+                <h2>Write a Prompt</h2>
+              </div>
+              <div class="segmented" role="radiogroup" aria-label="Prompt visibility">
+                <button type="button" class="segmented-btn is-active" data-prompt-vis="private">Private</button>
+                <button type="button" class="segmented-btn" data-prompt-vis="circle">Circle</button>
+                <button type="button" class="segmented-btn" data-prompt-vis="venue">Venue</button>
+              </div>
+            </div>
+
+            <input
+              type="text"
+              id="prompt-title-input"
+              class="input"
+              maxlength="120"
+              placeholder="Title (optional, e.g. Amber Rain Horizon)"
+              autocomplete="off"
+            />
+            <textarea
+              id="prompt-text-input"
+              class="input textarea"
+              rows="3"
+              maxlength="4000"
+              placeholder="Describe the Scape, atmosphere, controls, or sound you want to build from scratch…"
+            ></textarea>
+
+            <div class="grid-two">
+              <input
+                type="text"
+                id="prompt-tags-input"
+                class="input"
+                maxlength="200"
+                placeholder="Tags (comma-separated, e.g. ambient, shader)"
+                autocomplete="off"
+              />
+              <input
+                type="text"
+                id="prompt-skills-input"
+                class="input"
+                maxlength="320"
+                placeholder="Skills / Packages (e.g. @xpscapes/digitakt-midi)"
+                autocomplete="off"
+              />
+            </div>
+
+            <p id="prompt-form-error" class="notice is-warn hidden"></p>
+
+            <div class="button-row">
+              <button type="submit" id="prompt-save-btn" class="btn btn-primary">Save Prompt</button>
+              <button type="button" id="prompt-try-draft-btn" class="btn btn-secondary">Try Draft in Studio</button>
+            </div>
+          </form>
+
+          <div class="section-block">
+            <div class="section-head">
+              <h2>My Local Notebook</h2>
+              <p class="muted">Stored privately on this machine in your XP Scapes folder.</p>
+            </div>
+            <div id="prompts-local-grid" class="grid-two">
+              <div class="empty-card">No saved prompts yet.</div>
+            </div>
+          </div>
+
+          <div class="section-block">
+            <div class="section-head">
+              <h2>Channel Prompts</h2>
+              <p id="prompts-channel-meta" class="muted">Prompts distributed through your active Venue channel.</p>
+            </div>
+            <div id="prompts-channel-grid" class="grid-two">
+              <div class="empty-card">Loading channel prompts…</div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- SPACE 4: EMBEDDED FULL LIVE STUDIO & RIG PATCHBAY -->
       <section id="space-studio" class="space space-workspace" role="tabpanel" aria-label="Studio">
         <div class="workspace-bar">
           <div class="workspace-bar-left">
@@ -292,6 +522,23 @@
         </form>
 
         <p id="studio-pack-result" class="notice workspace-notice hidden"></p>
+
+        <!-- Non-blocking "Trying Prompt" Banner when launched via Try -->
+        <div id="studio-try-banner" class="try-banner hidden" role="region" aria-label="Trying prompt from scratch">
+          <div class="try-banner-copy">
+            <div class="try-banner-head">
+              <span class="eyebrow try-eyebrow">Trying Prompt</span>
+              <span id="studio-try-title" class="work-row-title"></span>
+            </div>
+            <p id="studio-try-text" class="try-banner-text"></p>
+            <div id="studio-try-skills" class="pill-wrap"></div>
+          </div>
+          <div class="try-banner-actions">
+            <button type="button" id="studio-try-copy-btn" class="btn btn-primary">Copy Prompt</button>
+            <button type="button" id="studio-try-open-btn" class="btn btn-secondary">Open Studio</button>
+            <button type="button" id="studio-try-dismiss-btn" class="btn btn-secondary">Dismiss</button>
+          </div>
+        </div>
 
         <div id="studio-live-wrap" class="stage-frame-wrap hidden">
           <iframe
