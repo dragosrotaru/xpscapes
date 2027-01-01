@@ -141,11 +141,14 @@ export const DEVELOPER_SNIPPETS: readonly CodeSnippetSpec[] = [
     eyebrow: 'Embed Anywhere',
     title: 'Embed a verified Scape in any website',
     summary: 'Drop a single web component onto any page. Verification runs in the browser before playback starts.',
-    label: 'HTML · @xpscapes/viewer',
-    code: `<script type="module" src="https://unpkg.com/@xpscapes/viewer"></script>
+    label: 'JS + HTML · @xpscapes/viewer',
+    code: `import '@xpscapes/viewer'
+
+// Then render the verified Scape element anywhere on your page:
 <xpscapes-viewer
+  viewer-url="/player.html"
   node="https://ulysses.xpscapes.net"
-  slug="horse-dream"
+  slug="first-light"
 ></xpscapes-viewer>`,
   },
   {
@@ -154,11 +157,12 @@ export const DEVELOPER_SNIPPETS: readonly CodeSnippetSpec[] = [
     title: 'Verify a .scape release in TypeScript or Rust',
     summary: 'Check archive integrity and owner approval with zero network access using either runtime.',
     label: 'TypeScript (@xpscapes/protocol) & Rust (xpscapes-protocol)',
-    code: `# TypeScript CLI or library (@xpscapes/protocol)
-xpscapes verify ./horse-dream.scape --proof ./horse-dream.proof.json
+    code: `# Integrity-only check (TypeScript CLI)
+xpscapes verify ./first-light.scape
 
-# Rust Edition (xpscapes-protocol / xpscapes-rs)
-xpscapes-rs verify ./horse-dream.scape --proof ./horse-dream.proof.json`,
+# Signed owner verification (TypeScript & Rust parity)
+xpscapes verify ./first-light.scape --proof ./first-light.proof.json --trust ./first-light.trust.json
+xpscapes-rs verify ./first-light.scape --proof ./first-light.proof.json --trust ./first-light.trust.json`,
   },
   {
     id: 'run-local-node',

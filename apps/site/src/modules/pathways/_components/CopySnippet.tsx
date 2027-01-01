@@ -32,6 +32,12 @@ export function CopySnippet({ label, code }: Props) {
   }
 
   const buttonText = status === 'copied' ? 'Copied' : status === 'fallback' ? 'Select & copy' : 'Copy'
+  const liveAnnouncement =
+    status === 'copied'
+      ? `Copied ${label} to clipboard.`
+      : status === 'fallback'
+        ? `Selected ${label}; press Copy to copy.`
+        : ''
 
   return (
     <div className={styles.codeBox}>
@@ -41,11 +47,14 @@ export function CopySnippet({ label, code }: Props) {
           type="button"
           className={styles.copyBtn + (status === 'copied' ? ' ' + styles.copyBtnDone : '')}
           onClick={handleCopy}
-          aria-live="polite"
+          aria-label={`Copy ${label}`}
         >
           <Icon name={status === 'copied' ? 'tick' : 'copy'} size={13} />
           {buttonText}
         </button>
+        <span className={styles.srOnly} aria-live="polite">
+          {liveAnnouncement}
+        </span>
       </div>
       <pre ref={preRef} className={styles.codePre}>
         <code>{code}</code>

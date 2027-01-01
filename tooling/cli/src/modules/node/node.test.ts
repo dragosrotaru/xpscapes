@@ -13,7 +13,8 @@ import {
   validateNodePort,
   validateStatusUrl,
 } from './_domain/options.ts'
-import { parseNodeStartArgs, startNodeCommand } from './node.ts'
+import { findNodeServer } from './_services/launcher.ts'
+import { exitCodeForStop, parseNodeStartArgs, startNodeCommand } from './node.ts'
 
 let t: TestEnv
 const servers: Server[] = []
@@ -129,7 +130,7 @@ describe('xpscapes node start flag validation', () => {
     expect(t.takeErr()).toContain('xpscapes node start')
   })
 
-  it('launches a local node process, prints startup banner with URL/health/data, and stops cleanly', async () => {
+  it('launches a local node process even when stdout splits mid-port across chunks, prints banner, and stops cleanly', async () => {
     const mockDir = join(t.dir, 'mock-node')
     mkdirSync(mockDir, { recursive: true })
     const mockServer = join(mockDir, 'server.ts')
@@ -138,7 +139,8 @@ describe('xpscapes node start flag validation', () => {
       [
         'const host = process.env.XPS_NODE_HOST ?? "127.0.0.1"',
         'const port = process.env.XPS_NODE_PORT ?? "4192"',
-        'process.stdout.write(`XP Scapes Node (xpscapes-node@1) listening on http://${host}:${port} (origin: http://${host}:${port})\\n`)',
+        'process.stdout.write(`XP Scapes Node (xpscapes-node@1) listening on http://${host}:${port.slice(0, 2)}`)',
+        'setTimeout(() => process.stdout.write(`${port.slice(2)} (origin: http://${host}:${port})\\n`), 30)',
         'const timer = setInterval(() => {}, 1000)',
         'process.once("SIGTERM", () => { clearInterval(timer); process.exit(0) })',
       ].join('\n'),
@@ -149,6 +151,7 @@ describe('xpscapes node start flag validation', () => {
     expect(started).toBeDefined()
     try {
       expect(started!.url).toBe('http://127.0.0.1:4198')
+      expect(started!.port).toBe(4198)
       expect(started!.healthUrl).toBe('http://127.0.0.1:4198/api/v1/health')
       expect(started!.dataDir).toBe(dataDir)
       const banner = t.takeOut()
@@ -158,6 +161,29 @@ describe('xpscapes node start flag validation', () => {
     } finally {
       await started!.stop()
     }
+  })
+
+  it('requires a matching @xpscapes/node manifest in cwd and prefers moduleDir over cwd', () => {
+    const untrusted = join(t.dir, 'untrusted')
+    mkdirSync(join(untrusted, 'apps', 'node', 'src'), { recursive: true })
+    writeFileSync(join(untrusted, 'apps', 'node', 'src', 'server.ts'), 'console.log("nope")\n')
+    expect(findNodeServer(untrusted, untrusted)).toBeUndefined()
+
+    writeFileSync(join(untrusted, 'apps', 'node', 'package.json'), JSON.stringify({ name: '@xpscapes/node' }))
+    expect(findNodeServer(untrusted, untrusted)).toBe(join(untrusted, 'apps', 'node', 'src', 'server.ts'))
+
+    const ownCheckout = join(t.dir, 'own')
+    mkdirSync(join(ownCheckout, 'apps', 'node', 'src'), { recursive: true })
+    writeFileSync(join(ownCheckout, 'apps', 'node', 'src', 'server.ts'), 'console.log("own")\n')
+    writeFileSync(join(ownCheckout, 'apps', 'node', 'package.json'), JSON.stringify({ name: '@xpscapes/node' }))
+    expect(findNodeServer(untrusted, ownCheckout)).toBe(join(ownCheckout, 'apps', 'node', 'src', 'server.ts'))
+  })
+
+  it('returns EXIT.failed on unexpected non-zero child exit and EXIT.ok on signal stop', () => {
+    expect(exitCodeForStop({ signalled: true })).toBe(0)
+    expect(exitCodeForStop({ signalled: false, code: 0 })).toBe(0)
+    expect(exitCodeForStop({ signalled: false, code: 1 })).toBe(1)
+    expect(exitCodeForStop({ signalled: false, code: null })).toBe(1)
   })
 })
 

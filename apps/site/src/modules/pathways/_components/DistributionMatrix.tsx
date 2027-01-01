@@ -71,7 +71,7 @@ export function DistributionMatrix() {
         </div>
       </div>
 
-      <div className={styles.matrixWrap}>
+      <div className={styles.matrixWrap} tabIndex={0} role="region" aria-label="Distribution and functionality matrix">
         <table className={styles.matrixTable}>
           <thead>
             <tr>

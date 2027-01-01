@@ -132,8 +132,8 @@ em {
   position: absolute;
   left: 50%;
   transform: translateX(-50%);
-  gap: clamp(1rem, 3vw, 4rem);
-  font-size: 0.95rem;
+  gap: clamp(0.95rem, 2.2vw, 3.2rem);
+  font-size: 0.93rem;
   letter-spacing: -0.015em;
   font-weight: 500;
 }
@@ -385,7 +385,20 @@ input::file-selector-button {
 [role='alert'] {
   color: #ff9fcc;
 }
-@media (max-width: 920px) {
+@media (max-width: 1080px) {
+  .mast nav {
+    gap: 1.15rem;
+    font-size: 0.88rem;
+  }
+  .mast .wordmark {
+    font-size: 20px;
+  }
+  .identity-link {
+    font-size: 0.86rem;
+    padding: 9px 14px;
+  }
+}
+@media (max-width: 960px) {
   .wordmark {
     font-size: 20px;
   }
@@ -410,7 +423,7 @@ input::file-selector-button {
     padding: 0;
   }
 }
-@media (max-width: 900px) {
+@media (max-width: 960px) {
   .mast nav {
     display: none;
   }

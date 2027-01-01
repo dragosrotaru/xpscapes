@@ -56,12 +56,17 @@ test('developer snippets cover viewer embed, offline verification, and local nod
     ['embed-viewer', 'verify-offline', 'run-local-node'],
   )
   const embed = DEVELOPER_SNIPPETS[0]
+  ok(embed.code.includes("import '@xpscapes/viewer'"))
+  ok(!embed.code.includes('unpkg.com'))
   ok(embed.code.includes('<xpscapes-viewer'))
+  ok(embed.code.includes('viewer-url="/player.html"'))
   ok(embed.code.includes('https://ulysses.xpscapes.net'))
-  ok(embed.code.includes('horse-dream'))
+  ok(embed.code.includes('first-light'))
 
   const verify = DEVELOPER_SNIPPETS[1]
-  ok(verify.code.includes('xpscapes verify'))
+  ok(verify.code.includes('xpscapes verify ./first-light.scape'))
+  ok(verify.code.includes('--proof ./first-light.proof.json'))
+  ok(verify.code.includes('--trust ./first-light.trust.json'))
   ok(verify.code.includes('xpscapes-rs verify'))
 
   const node = DEVELOPER_SNIPPETS[2]

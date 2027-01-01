@@ -316,11 +316,13 @@ export function PathwaysPage() {
             </div>
           </article>
 
-          {/* Live MCP Collaboration (keeps #mcp and #package-mcp anchors alive cleanly, zero accordions!) */}
+          {/* Live MCP Collaboration (keeps #mcp, #live-mcp, and #package-mcp anchors alive cleanly, zero accordions!) */}
           <article className={`${styles.toolCard} ${styles.toolCardWide}`} id="mcp">
-            <div id="package-mcp">
-              <p className={styles.eyebrow}>AI Collaboration · MCP</p>
-              <h3 className={styles.toolTitle}>Connect your own AI tool to a live Scape folder</h3>
+            <div id="live-mcp">
+              <div id="package-mcp">
+                <p className={styles.eyebrow}>AI Collaboration · MCP</p>
+                <h3 className={styles.toolTitle}>Connect your own AI tool to a live Scape folder</h3>
+              </div>
             </div>
             <p className={styles.toolCopy}>
               Run <code>xpscapes dev</code> while editing a Scape and register <code>xpscapes mcp</code> in any desktop

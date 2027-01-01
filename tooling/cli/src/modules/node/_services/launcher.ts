@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process'
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import type { Env } from '../../shared/_domain/env.ts'
 import { Failure } from '../../shared/_domain/failure.ts'
@@ -7,6 +7,7 @@ import { formatNodeUrl, type NodeStartOptions } from '../_domain/options.ts'
 
 const STARTUP_TIMEOUT_MS = 15_000
 const LISTENING_RE = /listening on (https?:\/\/[^\s]+)/
+const EXPECTED_NODE_PKG = '@xpscapes/node'
 
 export type StartedLocalNode = {
   readonly url: string
@@ -18,11 +19,30 @@ export type StartedLocalNode = {
   readonly exited: Promise<number | null>
 }
 
-function searchUpwards(startDir: string, relativeTarget: string): string | undefined {
+function hasMatchingPackageManifest(appDir: string, expectedName: string): boolean {
+  const pkgPath = join(appDir, 'package.json')
+  if (!existsSync(pkgPath)) return false
+  try {
+    const parsed = JSON.parse(readFileSync(pkgPath, 'utf8')) as unknown
+    return (
+      parsed !== null &&
+      typeof parsed === 'object' &&
+      !Array.isArray(parsed) &&
+      (parsed as { name?: unknown }).name === expectedName
+    )
+  } catch {
+    return false
+  }
+}
+
+function searchUpwardsForNode(startDir: string): string | undefined {
   let current = resolve(startDir)
   for (let depth = 0; depth < 10; depth++) {
-    const candidate = join(current, relativeTarget)
-    if (existsSync(candidate)) return candidate
+    const appDir = join(current, 'apps', 'node')
+    const candidate = join(appDir, 'src', 'server.ts')
+    if (existsSync(candidate) && hasMatchingPackageManifest(appDir, EXPECTED_NODE_PKG)) {
+      return candidate
+    }
     const parent = dirname(current)
     if (parent === current) break
     current = parent
@@ -30,15 +50,15 @@ function searchUpwards(startDir: string, relativeTarget: string): string | undef
   return undefined
 }
 
-/** Finds `apps/node/src/server.ts` from the current workspace or repository checkout. */
+/**
+ * Finds `apps/node/src/server.ts`, preferring this CLI's own checkout (`moduleDir`) before
+ * falling back to `cwd`, and requiring a matching `@xpscapes/node` package manifest.
+ */
 export function findNodeServer(cwd: string, moduleDir = import.meta.dirname): string | undefined {
-  return (
-    searchUpwards(cwd, join('apps', 'node', 'src', 'server.ts')) ??
-    searchUpwards(moduleDir, join('apps', 'node', 'src', 'server.ts'))
-  )
+  return searchUpwardsForNode(moduleDir) ?? searchUpwardsForNode(cwd)
 }
 
-/** Spawns a local XP Scapes node process and waits until it prints its live URL. */
+/** Spawns a local XP Scapes node process and waits for a complete newline-terminated ready line. */
 export async function launchLocalNode(
   options: NodeStartOptions,
   env: Env,
@@ -47,7 +67,7 @@ export async function launchLocalNode(
   const serverPath = serverOverride ?? findNodeServer(env.cwd)
   if (!serverPath) {
     throw new Failure(
-      'Could not find apps/node/src/server.ts in this workspace. Run xpscapes node start inside an XP Scapes repository checkout.',
+      'Could not find apps/node/src/server.ts (@xpscapes/node) in this workspace. Run xpscapes node start inside an XP Scapes repository checkout.',
     )
   }
 
@@ -84,7 +104,8 @@ export async function launchLocalNode(
   }
 
   const startedUrl = await new Promise<string>((resolveUrl, rejectStart) => {
-    let stdoutBuf = ''
+    let stdoutAll = ''
+    let lineBuf = ''
     let stderrBuf = ''
     let settled = false
 
@@ -104,10 +125,18 @@ export async function launchLocalNode(
 
     child.stdout?.setEncoding('utf8')
     child.stdout?.on('data', (chunk: string) => {
-      stdoutBuf += chunk
-      const match = LISTENING_RE.exec(stdoutBuf)
-      if (match) {
-        finish(null, match[1]!)
+      stdoutAll += chunk
+      lineBuf += chunk
+      let newlineIdx = lineBuf.indexOf('\n')
+      while (newlineIdx !== -1) {
+        const completeLine = lineBuf.slice(0, newlineIdx).replace(/\r$/, '')
+        lineBuf = lineBuf.slice(newlineIdx + 1)
+        const match = LISTENING_RE.exec(completeLine)
+        if (match) {
+          finish(null, match[1]!)
+          return
+        }
+        newlineIdx = lineBuf.indexOf('\n')
       }
     })
 
@@ -121,7 +150,7 @@ export async function launchLocalNode(
     })
 
     child.once('exit', (code, signal) => {
-      const detail = stderrBuf.trim() || stdoutBuf.trim()
+      const detail = stderrBuf.trim() || stdoutAll.trim()
       finish(
         new Failure(
           `The local node stopped before becoming ready (exit ${code ?? signal ?? 'unknown'})${detail ? `: ${detail}` : '.'}`,

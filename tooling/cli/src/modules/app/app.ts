@@ -1,18 +1,16 @@
 import { spawn } from 'node:child_process'
 import { readArgs } from '../shared/args.ts'
 import type { Command, Env } from '../shared/_domain/env.ts'
-import { EXIT, Failure } from '../shared/_domain/failure.ts'
+import { EXIT } from '../shared/_domain/failure.ts'
 import { report } from '../shared/_services/io.ts'
 import {
   DEFAULT_APP_HOST,
   DEFAULT_APP_PORT,
-  findDesktopServer,
+  isSafeLoopbackAppUrl,
   validateAppPort,
   type AppStartOptions,
 } from './_domain/options.ts'
-
-const STARTUP_TIMEOUT_MS = 15_000
-const URL_RE = /(http:\/\/(?:127\.0\.0\.1|localhost|\[::1\]):[0-9]+)/
+import { launchDesktopServer, type StartedApp } from './_services/launcher.ts'
 
 const USAGE = `xpscapes app [--port <n>] [--open] [--json]
 
@@ -23,16 +21,10 @@ on loopback ${DEFAULT_APP_HOST} and prints its local address. Runs until you pre
   --open      Open the Unified App URL in your default browser once it starts.
   --json      Print one JSON object when the app is ready.`
 
-export type StartedApp = {
-  readonly url: string
-  readonly host: string
-  readonly port: number
-  readonly serverPath: string
-  readonly stop: () => Promise<void>
-  readonly exited: Promise<number | null>
-}
+export type { StartedApp } from './_services/launcher.ts'
 
 function openBrowser(url: string): void {
+  if (!isSafeLoopbackAppUrl(url)) return
   const [program, args]: [string, string[]] =
     process.platform === 'darwin'
       ? ['open', [url]]
@@ -69,118 +61,28 @@ export function parseAppArgs(
 export async function startUnifiedApp(
   argv: readonly string[],
   env: Env,
-  serverOverride?: string,
+  overrides: { readonly serverPath?: string; readonly moduleDir?: string } = {},
 ): Promise<StartedApp | undefined> {
   const parsed = parseAppArgs(argv, env)
   if (!parsed) return undefined
 
-  const serverPath = serverOverride ?? findDesktopServer(env.cwd)
-  if (!serverPath) {
-    throw new Failure(
-      'The Unified App server (apps/desktop/src/server.ts) was not found in this workspace. Run `xpscapes app` or `pnpm desktop` from an XP Scapes repository checkout.',
-    )
-  }
-
-  const { host, port, open } = parsed.options
-  const child = spawn(process.execPath, [serverPath], {
-    cwd: env.cwd,
-    env: {
-      ...env.vars,
-      HOST: host,
-      PORT: String(port),
-      XPSCAPES_DESKTOP_HOST: host,
-      XPSCAPES_DESKTOP_PORT: String(port),
-    },
-    stdio: ['ignore', 'pipe', 'pipe'],
-  })
-
-  const exited = new Promise<number | null>((resolveExit) => {
-    child.once('exit', (code) => resolveExit(code))
-  })
-
-  const stop = async (): Promise<void> => {
-    if (child.exitCode !== null || child.killed) return
-    child.kill('SIGTERM')
-    await Promise.race([
-      exited,
-      new Promise<void>((done) => {
-        const timer = setTimeout(() => {
-          if (child.exitCode === null) child.kill('SIGKILL')
-          done()
-        }, 5000)
-        timer.unref()
-      }),
-    ])
-  }
-
-  const fallbackUrl = `http://${host}:${port}`
-  const liveUrl = await new Promise<string>((resolveUrl, rejectStart) => {
-    let stdoutBuf = ''
-    let stderrBuf = ''
-    let settled = false
-
-    const finish = (err: Error | null, url?: string) => {
-      if (settled) return
-      settled = true
-      clearTimeout(timer)
-      if (err) rejectStart(err)
-      else resolveUrl(url!)
-    }
-
-    const timer = setTimeout(() => {
-      void stop()
-      finish(new Failure(`Timed out waiting for the Unified App to start after ${STARTUP_TIMEOUT_MS / 1000}s.`))
-    }, STARTUP_TIMEOUT_MS)
-    timer.unref()
-
-    child.stdout?.setEncoding('utf8')
-    child.stdout?.on('data', (chunk: string) => {
-      stdoutBuf += chunk
-      const match = URL_RE.exec(stdoutBuf)
-      if (match) finish(null, match[1]!)
-    })
-
-    child.stderr?.setEncoding('utf8')
-    child.stderr?.on('data', (chunk: string) => {
-      stderrBuf += chunk
-    })
-
-    child.once('error', (error) => {
-      finish(new Failure(`Could not start the Unified App: ${error.message}`))
-    })
-
-    child.once('exit', (code, signal) => {
-      const detail = stderrBuf.trim() || stdoutBuf.trim()
-      finish(
-        new Failure(
-          `The Unified App stopped before becoming ready (exit ${code ?? signal ?? 'unknown'})${detail ? `: ${detail}` : '.'}`,
-        ),
-      )
-    })
-  })
-
-  const resolvedPort = (() => {
-    try {
-      const u = new URL(liveUrl)
-      return u.port ? Number(u.port) : port
-    } catch {
-      return port
-    }
-  })()
-
-  const url = liveUrl || fallbackUrl
-  report(env.io, parsed.json, { url, host, port: resolvedPort, serverPath }, [
-    `XP Scapes Unified App is running at ${url}`,
-    'Press Ctrl-C to stop.',
-  ])
+  const started = await launchDesktopServer(parsed.options, env, overrides)
+  report(
+    env.io,
+    parsed.json,
+    { url: started.url, host: started.host, port: started.port, serverPath: started.serverPath },
+    [`XP Scapes Unified App is running at ${started.url}`, 'Press Ctrl-C to stop.'],
+  )
 
   // Never open a browser window unless explicitly requested with --open on an interactive terminal.
-  if (open && env.terminal) openBrowser(url)
+  if (parsed.options.open && env.terminal) openBrowser(started.url)
 
-  return { url, host, port: resolvedPort, serverPath, stop, exited }
+  return started
 }
 
-function waitForStopSignal(exited: Promise<number | null>): Promise<void> {
+export type AppStopReason = { readonly signalled: true } | { readonly signalled: false; readonly code: number | null }
+
+export function waitForAppStopOrExit(exited: Promise<number | null>): Promise<AppStopReason> {
   return new Promise((done) => {
     const cleanup = () => {
       process.off('SIGINT', onSignal)
@@ -188,22 +90,31 @@ function waitForStopSignal(exited: Promise<number | null>): Promise<void> {
     }
     const onSignal = () => {
       cleanup()
-      done()
+      done({ signalled: true })
     }
     process.on('SIGINT', onSignal)
     process.on('SIGTERM', onSignal)
-    void exited.then(() => {
+    void exited.then((code) => {
       cleanup()
-      done()
+      done({ signalled: false, code })
     })
   })
+}
+
+export function exitCodeForAppStop(reason: AppStopReason): number {
+  if (reason.signalled) return EXIT.ok
+  return reason.code === 0 ? EXIT.ok : EXIT.failed
 }
 
 export const run: Command = async (argv: readonly string[], env: Env) => {
   const started = await startUnifiedApp(argv, env)
   if (!started) return EXIT.ok
-  await waitForStopSignal(started.exited)
-  env.io.err('Stopping the Unified App.')
-  await started.stop()
-  return EXIT.ok
+  const stopped = await waitForAppStopOrExit(started.exited)
+  if (stopped.signalled) {
+    env.io.err('Stopping the Unified App.')
+    await started.stop()
+  } else if (stopped.code !== 0) {
+    env.io.err(`The Unified App exited unexpectedly (code ${stopped.code ?? 'unknown'}).`)
+  }
+  return exitCodeForAppStop(stopped)
 }

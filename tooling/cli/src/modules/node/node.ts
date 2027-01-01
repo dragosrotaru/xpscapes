@@ -94,7 +94,9 @@ export async function startNodeCommand(
   return started
 }
 
-function waitForStopSignal(exited: Promise<number | null>): Promise<void> {
+export type StopReason = { readonly signalled: true } | { readonly signalled: false; readonly code: number | null }
+
+export function waitForStopOrExit(exited: Promise<number | null>): Promise<StopReason> {
   return new Promise((done) => {
     const cleanup = () => {
       process.off('SIGINT', onSignal)
@@ -102,15 +104,20 @@ function waitForStopSignal(exited: Promise<number | null>): Promise<void> {
     }
     const onSignal = () => {
       cleanup()
-      done()
+      done({ signalled: true })
     }
     process.on('SIGINT', onSignal)
     process.on('SIGTERM', onSignal)
-    void exited.then(() => {
+    void exited.then((code) => {
       cleanup()
-      done()
+      done({ signalled: false, code })
     })
   })
+}
+
+export function exitCodeForStop(reason: StopReason): number {
+  if (reason.signalled) return EXIT.ok
+  return reason.code === 0 ? EXIT.ok : EXIT.failed
 }
 
 async function runStatus(argv: readonly string[], env: Env): Promise<number> {
@@ -136,10 +143,14 @@ export const run: Command = async (argv: readonly string[], env: Env) => {
   if (sub === 'start') {
     const started = await startNodeCommand(rest, env)
     if (!started) return EXIT.ok
-    await waitForStopSignal(started.exited)
-    env.io.err('Stopping the local node.')
-    await started.stop()
-    return EXIT.ok
+    const stopped = await waitForStopOrExit(started.exited)
+    if (stopped.signalled) {
+      env.io.err('Stopping the local node.')
+      await started.stop()
+    } else if (stopped.code !== 0) {
+      env.io.err(`The local node exited unexpectedly (code ${stopped.code ?? 'unknown'}).`)
+    }
+    return exitCodeForStop(stopped)
   }
   throw wrongUse(`xpscapes node has no subcommand ${sub}.\n${USAGE}`)
 }
