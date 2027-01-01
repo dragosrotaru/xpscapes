@@ -2,7 +2,7 @@
   "name": "@xpscapes/desktop",
   "version": "0.1.0",
   "private": true,
-  "description": "Unified XP Scapes desktop app combining Vault, Studio workspace, verified playback, built-in Local Node, and dual TS/Rust engine benchmarks.",
+  "description": "XP Scapes App combining Explore (Curated Venues & verified playback), embedded Live Studio, full Vault, built-in Docs & Manifesto, and Local Node (TypeScript and Rust versions).",
   "type": "module",
   "scripts": {
     "start": "node src/server.ts",

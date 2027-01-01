@@ -23,7 +23,7 @@ export type ActiveNodeTarget = {
 }
 
 /**
- * Pure domain validator for switching the Unified App's active network target.
+ * Pure domain validator for switching the XP Scapes App's active network target.
  * Uses `@xpscapes/protocol/node/address` (`nodeOrigin`) so custom URLs follow the exact protocol origin rules.
  */
 export function validateNodeModeSelection(

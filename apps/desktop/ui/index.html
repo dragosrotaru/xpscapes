@@ -11,7 +11,7 @@
     <aside class="rail" aria-label="Primary navigation">
       <div class="brand">
         <span class="brand-mark">XP SCAPES</span>
-        <span class="brand-caption">Unified</span>
+        <span class="brand-caption">App</span>
       </div>
 
       <nav class="nav-list" role="tablist" aria-label="Spaces">
@@ -53,10 +53,21 @@
           class="nav-item"
           role="tab"
           aria-selected="false"
+          aria-controls="space-docs"
+          data-space="docs"
+        >
+          <span>Docs</span>
+          <span class="nav-dot" aria-hidden="true"></span>
+        </button>
+        <button
+          type="button"
+          class="nav-item"
+          role="tab"
+          aria-selected="false"
           aria-controls="space-node"
           data-space="node"
         >
-          <span>Local Node &amp; Engine</span>
+          <span>Settings &amp; Node</span>
           <span class="nav-dot" aria-hidden="true"></span>
         </button>
       </nav>
@@ -71,16 +82,17 @@
     </aside>
 
     <main id="desktop-canvas" class="canvas">
-      <!-- SPACE 1: EXPLORE & IN-APP VERIFIED PLAYER -->
+      <!-- SPACE 1: EXPLORE (CURATED VENUES ONLY) & IN-APP VERIFIED PLAYER -->
       <section id="space-explore" class="space active" role="tabpanel" aria-label="Explore">
         <!-- Browse View -->
         <div id="explore-browse-view" class="space-flow">
           <header class="page-head">
             <div>
               <p class="eyebrow">Explore</p>
-              <h1 class="page-title">Curated Venues &amp; Public Scapes</h1>
+              <h1 class="page-title">Curated Venues</h1>
               <p class="page-subtitle">
-                Verified worlds and curated programs from your active network — click Play or Inspect on any work.
+                Private by default, shared with people you know — public discovery happens exclusively through signed
+                Curated Venues.
               </p>
             </div>
             <div class="head-actions">
@@ -106,21 +118,13 @@
 
           <div class="section-block">
             <div class="section-head">
-              <h2>Curated Venues</h2>
-              <p class="muted">Signed programs curated by artists and communities.</p>
+              <h2>Featured Programs</h2>
+              <p class="muted">
+                Signed Curated Venues from artists and communities. Click Play or Inspect on any work.
+              </p>
             </div>
             <div id="explore-venues-grid" class="venues-stack">
               <div class="empty-card">Loading Curated Venues…</div>
-            </div>
-          </div>
-
-          <div class="section-block">
-            <div class="section-head">
-              <h2>Public Scapes</h2>
-              <p class="muted">Published works with verifiable cryptographic release proofs.</p>
-            </div>
-            <div id="explore-scapes-grid" class="grid-two">
-              <div class="empty-card">Loading Public Scapes…</div>
             </div>
           </div>
         </div>
@@ -343,21 +347,47 @@
         <iframe id="vault-frame" class="workspace-iframe" src="/embedded-vault/" title="XP Scapes Vault"></iframe>
       </section>
 
-      <!-- SPACE 4: LOCAL NODE & ENGINE -->
-      <section id="space-node" class="space" role="tabpanel" aria-label="Local Node and Engine">
+      <!-- SPACE 4: BUILT-IN DOCS & MANIFESTO -->
+      <section id="space-docs" class="space space-workspace" role="tabpanel" aria-label="Docs and Manifesto">
+        <div class="docs-shell">
+          <aside class="docs-sidebar" aria-label="Documentation chapters">
+            <div class="docs-sidebar-group">
+              <p class="eyebrow">Manifesto</p>
+              <div id="docs-manifesto-nav" class="docs-nav-list"></div>
+            </div>
+            <div class="docs-sidebar-group">
+              <p class="eyebrow">Guide</p>
+              <div id="docs-guide-nav" class="docs-nav-list">
+                <div class="empty-inline">Loading guide…</div>
+              </div>
+            </div>
+          </aside>
+          <article class="docs-reader" aria-label="Document reader">
+            <div class="docs-article-wrap">
+              <p id="docs-eyebrow" class="eyebrow">Docs</p>
+              <div id="docs-content" class="docs-prose">
+                <div class="empty-card">Loading Manifesto &amp; Guide…</div>
+              </div>
+            </div>
+          </article>
+        </div>
+      </section>
+
+      <!-- SPACE 5: SETTINGS & NODE -->
+      <section id="space-node" class="space" role="tabpanel" aria-label="Settings and Node">
         <div class="space-flow">
           <header class="page-head">
             <div>
-              <p class="eyebrow">Local Node &amp; Engine</p>
-              <h1 class="page-title">Built-in Local Node &amp; Runtime</h1>
+              <p class="eyebrow">Settings &amp; Node</p>
+              <h1 class="page-title">Built-in Local Node &amp; Network</h1>
               <p class="page-subtitle">
-                Run a real <code>xpscapes-node@1</code> right on this computer with one click, choose TypeScript or
-                native Rust engine, pick your network, and benchmark both engines side by side.
+                Run a real <code>xpscapes-node@1</code> right on this computer with one click using either the
+                TypeScript version or the Rust version, and choose your active network target.
               </p>
             </div>
           </header>
 
-          <!-- 1-Click Built-in Local Node Toggle + TS/Rust Engine Selector -->
+          <!-- 1-Click Built-in Local Node Toggle + TypeScript / Rust Version Selector -->
           <div class="card hero-card">
             <div class="hero-row">
               <div class="hero-copy">
@@ -366,13 +396,13 @@
                   <h2 id="local-node-headline">Built-in Local Node · Off</h2>
                 </div>
                 <p id="local-node-subline" class="muted">
-                  Starts an embedded loopback node on <code>127.0.0.1:4192</code> for hosting repos, Curated Venues, and
-                  encrypted Vault backups locally.
+                  Starts a local loopback node on <code>127.0.0.1:4192</code> for hosting repos, Curated Venues, and
+                  encrypted Vault backups on this computer.
                 </p>
                 <p id="local-node-key" class="mono muted hidden"></p>
               </div>
               <div class="hero-actions">
-                <div class="segmented" role="radiogroup" aria-label="Local Node Engine">
+                <div class="segmented" role="radiogroup" aria-label="Local Node Runtime Version">
                   <button
                     type="button"
                     id="engine-select-ts"
@@ -425,7 +455,7 @@
             <div class="card-head">
               <div>
                 <h2>Active Network Target</h2>
-                <p class="muted">Choose where Explore, publishing, and discovery connect.</p>
+                <p class="muted">Choose where Curated Venues, publishing, and sync connect.</p>
               </div>
               <span id="active-mode-badge" class="badge">Official Nodes</span>
             </div>
@@ -458,73 +488,113 @@
             </form>
           </div>
 
-          <!-- Dual-Engine TypeScript vs Rust Benchmark -->
-          <div class="card">
+          <!-- Elegantly Tucked Developer & Advanced Section -->
+          <div class="section-block">
             <div class="card-head">
               <div>
-                <p class="eyebrow">Dual Engine</p>
-                <h2>TypeScript vs Rust Benchmark</h2>
-                <p class="muted">
-                  Measures deterministic <code>.scape</code> packing, SHA-256 manifest hashing, and Pal Lisp v2
-                  parse/eval latency on your active Scape.
-                </p>
+                <p class="eyebrow">Developer &amp; Advanced</p>
+                <h2>Runtime Benchmark &amp; Raw Node Catalog</h2>
+                <p class="muted">Tools for developers and node operators — kept separate from creative discovery.</p>
               </div>
-              <button type="button" id="benchmark-run-btn" class="btn btn-primary">Run Benchmark</button>
+              <button
+                type="button"
+                id="dev-advanced-toggle-btn"
+                class="btn btn-secondary"
+                aria-expanded="false"
+                aria-controls="dev-advanced-panel"
+              >
+                Show Developer Tools
+              </button>
             </div>
 
-            <div class="grid-two">
-              <div class="engine-box">
+            <div id="dev-advanced-panel" class="dev-stack hidden">
+              <!-- TypeScript vs Rust Benchmark -->
+              <div class="card">
                 <div class="card-head">
-                  <h3>TypeScript Engine</h3>
-                  <span class="badge">
-                    <span class="live-dot is-live" aria-hidden="true"></span>
-                    <span id="bench-ts-runtime">Ready</span>
-                  </span>
+                  <div>
+                    <p class="eyebrow">Runtime Comparison</p>
+                    <h2>TypeScript vs Rust Benchmark</h2>
+                    <p class="muted">
+                      Measures deterministic <code>.scape</code> packing, SHA-256 manifest hashing, and Pal Lisp v2
+                      parse/eval latency across the TypeScript version and the Rust version.
+                    </p>
+                  </div>
+                  <button type="button" id="benchmark-run-btn" class="btn btn-primary">Run Benchmark</button>
                 </div>
-                <div class="stat-row">
-                  <div class="stat-cell">
-                    <span class="stat-label">Total p50</span>
-                    <span id="bench-ts-p50" class="stat-value">—</span>
+
+                <div class="grid-two">
+                  <div class="engine-box">
+                    <div class="card-head">
+                      <h3>TypeScript version</h3>
+                      <span class="badge">
+                        <span class="live-dot is-live" aria-hidden="true"></span>
+                        <span id="bench-ts-runtime">Ready</span>
+                      </span>
+                    </div>
+                    <div class="stat-row">
+                      <div class="stat-cell">
+                        <span class="stat-label">Total p50</span>
+                        <span id="bench-ts-p50" class="stat-value">—</span>
+                      </div>
+                      <div class="stat-cell">
+                        <span class="stat-label">Total p95</span>
+                        <span id="bench-ts-p95" class="stat-value">—</span>
+                      </div>
+                      <div class="stat-cell">
+                        <span class="stat-label">Throughput</span>
+                        <span id="bench-ts-ops" class="stat-value">—</span>
+                      </div>
+                    </div>
+                    <p id="bench-ts-detail" class="mono muted">Press Run Benchmark to measure active Scape.</p>
                   </div>
-                  <div class="stat-cell">
-                    <span class="stat-label">Total p95</span>
-                    <span id="bench-ts-p95" class="stat-value">—</span>
-                  </div>
-                  <div class="stat-cell">
-                    <span class="stat-label">Throughput</span>
-                    <span id="bench-ts-ops" class="stat-value">—</span>
+
+                  <div class="engine-box">
+                    <div class="card-head">
+                      <h3>Rust version</h3>
+                      <span class="badge">
+                        <span id="bench-rs-dot" class="live-dot" aria-hidden="true"></span>
+                        <span id="bench-rs-status">Checking</span>
+                      </span>
+                    </div>
+                    <div class="stat-row">
+                      <div class="stat-cell">
+                        <span class="stat-label">Total p50</span>
+                        <span id="bench-rs-p50" class="stat-value">—</span>
+                      </div>
+                      <div class="stat-cell">
+                        <span class="stat-label">Total p95</span>
+                        <span id="bench-rs-p95" class="stat-value">—</span>
+                      </div>
+                      <div class="stat-cell">
+                        <span class="stat-label">Speedup</span>
+                        <span id="bench-rs-speedup" class="stat-value">—</span>
+                      </div>
+                    </div>
+                    <p id="bench-rs-detail" class="mono muted">Checking for local xpscapes-rs binary…</p>
                   </div>
                 </div>
-                <p id="bench-ts-detail" class="mono muted">Press Run Benchmark to measure active Scape.</p>
+
+                <p id="bench-manifest-line" class="mono muted hidden"></p>
               </div>
 
-              <div class="engine-box">
+              <!-- Raw Node Catalog (Operator / Developer View) -->
+              <div class="card">
                 <div class="card-head">
-                  <h3>Rust Engine</h3>
-                  <span class="badge">
-                    <span id="bench-rs-dot" class="live-dot" aria-hidden="true"></span>
-                    <span id="bench-rs-status">Checking</span>
-                  </span>
+                  <div>
+                    <p class="eyebrow">Node Operator</p>
+                    <h2>Raw Node Catalog</h2>
+                    <p class="muted">
+                      Every repository advertised by the active node&rsquo;s <code>/api/v1/catalog</code> endpoint, with
+                      direct Play and Inspect controls.
+                    </p>
+                  </div>
+                  <button type="button" id="dev-catalog-refresh-btn" class="btn btn-secondary">Refresh Catalog</button>
                 </div>
-                <div class="stat-row">
-                  <div class="stat-cell">
-                    <span class="stat-label">Total p50</span>
-                    <span id="bench-rs-p50" class="stat-value">—</span>
-                  </div>
-                  <div class="stat-cell">
-                    <span class="stat-label">Total p95</span>
-                    <span id="bench-rs-p95" class="stat-value">—</span>
-                  </div>
-                  <div class="stat-cell">
-                    <span class="stat-label">Speedup</span>
-                    <span id="bench-rs-speedup" class="stat-value">—</span>
-                  </div>
+                <div id="dev-catalog-grid" class="grid-two">
+                  <div class="empty-card">Loading node catalog…</div>
                 </div>
-                <p id="bench-rs-detail" class="mono muted">Checking for local xpscapes-rs binary…</p>
               </div>
             </div>
-
-            <p id="bench-manifest-line" class="mono muted hidden"></p>
           </div>
         </div>
       </section>

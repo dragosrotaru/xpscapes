@@ -94,7 +94,7 @@ export function assertAllowedVaultBridgePath(strippedPath: string): string {
 
 /**
  * In-process bridge to the real `@xpscapes/vault` HTTP app (`apps/vault/src/app.ts`).
- * Eliminates running a separate companion daemon while preserving Vault's full cryptographic
+ * Runs Vault in-process while preserving Vault's full cryptographic
  * identity, hybrid PQ encryption, contacts, inbox, and verified playback features under `/vault-api/*`.
  */
 export class VaultBridge {

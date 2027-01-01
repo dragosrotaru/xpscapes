@@ -97,7 +97,7 @@ async function desktopGet(app: RunningDesktopApp, path: string) {
   return res
 }
 
-describe('@xpscapes/desktop unified app', () => {
+describe('@xpscapes/desktop app', () => {
   const tempDirs: string[] = []
   const runningApps: RunningDesktopApp[] = []
   const mockServers: Server[] = []
@@ -154,7 +154,7 @@ describe('@xpscapes/desktop unified app', () => {
     }
   })
 
-  it('refuses non-loopback host binding and reports unified status with 0600 config permissions', async () => {
+  it('refuses non-loopback host binding and reports app status with 0600 config permissions', async () => {
     await expect(startDesktopApp({ homeDir: makeHome(), host: '0.0.0.0', port: 0 })).rejects.toThrow(
       /loopback \(127\.0\.0\.1\)/i,
     )
@@ -636,6 +636,16 @@ describe('@xpscapes/desktop unified app', () => {
     expect(htmlRes.text).not.toMatch(/\son[a-z]+\s*=/i)
     expect(htmlRes.text).not.toMatch(/<details\b/i)
     expect(htmlRes.text).not.toMatch(/\bplayers\b/i)
+    expect(htmlRes.text).not.toMatch(/\b(?:Unified|Companion)\b/i)
+    // Rail mirrors xpscapes.com: Explore, Studio, Vault, Docs, Settings & Node
+    expect(htmlRes.text).toContain('data-space="explore"')
+    expect(htmlRes.text).toContain('data-space="studio"')
+    expect(htmlRes.text).toContain('data-space="vault"')
+    expect(htmlRes.text).toContain('data-space="docs"')
+    expect(htmlRes.text).toContain('data-space="node"')
+    // Human-centered Explore shows Curated Venues only (raw catalog lives in Developer & Advanced)
+    expect(htmlRes.text).not.toContain('explore-scapes-grid')
+    expect(htmlRes.text).toContain('dev-catalog-grid')
 
     const cssRes = await desktopGet(app, '/styles.css')
     expect(cssRes.status).toBe(200)
@@ -649,8 +659,62 @@ describe('@xpscapes/desktop unified app', () => {
     const jsRes = await desktopGet(app, '/app.js')
     expect(jsRes.status).toBe(200)
     expect(jsRes.text).not.toMatch(/\bplayers\b/i)
+    expect(jsRes.text).not.toMatch(/\b(?:Unified|Companion)\b/i)
     expect(jsRes.text).not.toMatch(/\b(?:innerHTML|outerHTML|insertAdjacentHTML|document\.write)\b/)
     expect(jsRes.text).not.toMatch(/\beval\s*\(|new\s+Function\b/)
+  })
+
+  it('serves single-source Manifesto and Guide docs via /api/desktop/docs and blocks traversal & symlinks', async () => {
+    const app = await bootApp()
+
+    const listRes = await desktopGet(app, '/api/desktop/docs')
+    expect(listRes.status).toBe(200)
+    const listJson = JSON.parse(listRes.text) as { docs: Array<Record<string, unknown>> }
+    expect(listJson.docs.length).toBeGreaterThanOrEqual(17)
+    expect(listJson.docs[0]?.id).toBe('manifesto')
+    expect(listJson.docs[1]?.id).toBe('01-overview')
+    expect(listJson.docs.at(-1)?.id).toBe('16-reference')
+
+    const manifestoRes = await desktopGet(app, '/api/desktop/docs/manifesto')
+    expect(manifestoRes.status).toBe(200)
+    const manifesto = JSON.parse(manifestoRes.text) as Record<string, unknown>
+    expect(manifesto.id).toBe('manifesto')
+    expect(String(manifesto.markdown)).toContain('slop flood')
+
+    const overviewRes = await desktopGet(app, '/api/desktop/docs/01-overview')
+    expect(overviewRes.status).toBe(200)
+    const overview = JSON.parse(overviewRes.text) as Record<string, unknown>
+    expect(overview.id).toBe('01-overview')
+    expect(overview.slug).toBe('overview')
+    expect(String(overview.markdown)).toContain('What is XP Scapes?')
+
+    // Slug alias lookup works too
+    const aliasRes = await desktopGet(app, '/api/desktop/docs/overview')
+    expect(aliasRes.status).toBe(200)
+    expect((JSON.parse(aliasRes.text) as Record<string, unknown>).id).toBe('01-overview')
+
+    // Unknown doc returns 404
+    expect((await desktopGet(app, '/api/desktop/docs/nonexistent-chapter')).status).toBe(404)
+
+    // Traversal and smuggling return 400
+    for (const bad of [
+      '/api/desktop/docs/..%2fpackage.json',
+      '/api/desktop/docs/../manifesto',
+      '/api/desktop/docs/a/b',
+      '/api/desktop/docs/manifesto%5c..',
+    ]) {
+      const res = await desktopGet(app, bad)
+      expect(res.status, `Expected 400 for ${bad}`).toBe(400)
+    }
+
+    // Symlinked markdown inside a custom repoRoot/docs is refused
+    const fakeRepo = makeHome()
+    mkdirSync(join(fakeRepo, 'docs', 'guide'), { recursive: true })
+    const secretFile = join(makeHome(), 'secret.md')
+    writeFileSync(secretFile, '# Secret\n', 'utf8')
+    symlinkSync(secretFile, join(fakeRepo, 'docs', 'manifesto.md'))
+    const symApp = await bootApp({ repoRoot: fakeRepo })
+    expect((await desktopGet(symApp, '/api/desktop/docs/manifesto')).status).toBe(404)
   })
 
   it('exposes /api/desktop/health with exact HMAC launchProof when launchSecret is provided', async () => {

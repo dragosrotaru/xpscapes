@@ -657,8 +657,8 @@ export type LocalNodeControllerOptions = {
 }
 
 /**
- * Lifecycle manager for the built-in Local Node inside the Unified App, supporting both the
- * embedded TypeScript `@xpscapes/node` engine and the native Rust `xpscapes-rs node` engine.
+ * Lifecycle manager for the built-in Local Node inside the XP Scapes App, supporting both the
+ * TypeScript version (`@xpscapes/node`) and the Rust version (`xpscapes-rs node`).
  * Binds strictly to `127.0.0.1` and stores its private Ed25519 node key strictly outside `dataDir`.
  */
 export class LocalNodeController {

@@ -9,6 +9,9 @@ let selectedLocalNodeEngine = 'typescript'
 let activeExploreTarget = null
 let activePlayerHandoff = null
 let studioFrameLoadedUrl = null
+let docsIndex = []
+let activeDocId = null
+let docsLoaded = false
 
 function $(id) {
   return document.getElementById(id)
@@ -91,6 +94,9 @@ function setSpace(spaceName) {
   document.querySelectorAll('.space').forEach((panel) => {
     panel.classList.toggle('active', panel.id === `space-${spaceName}`)
   })
+  if (spaceName === 'docs' && !docsLoaded) {
+    void loadDocsIndex()
+  }
 }
 
 /* ── Space 1: In-App Verified Player (MessagePort Handoff) & Inspector ── */
@@ -440,7 +446,317 @@ async function inspectExploreTarget(target) {
   }
 }
 
-/* ── Unified Status Rendering (Rail + Space 2 Studio + Space 4 Node/Engine) ── */
+/* ── Space 4: Safe DOM Markdown Renderer for Built-in Docs & Manifesto ── */
+
+function appendInlineMarkdown(parent, text) {
+  const tokenRe = /<br\s*\/?>|`([^`]+)`|\*\*([^*]+)\*\*|\*([^*]+)\*|\[([^\]]+)\]\(([^)\s]+)\)(?:\{[^}]*\})?/g
+  let lastIndex = 0
+  let match
+  while ((match = tokenRe.exec(text)) !== null) {
+    if (match.index > lastIndex) {
+      parent.appendChild(document.createTextNode(text.slice(lastIndex, match.index)))
+    }
+    if (match[0].startsWith('<br')) {
+      parent.appendChild(document.createElement('br'))
+    } else if (match[1] !== undefined) {
+      parent.appendChild(createEl('code', '', match[1]))
+    } else if (match[2] !== undefined) {
+      parent.appendChild(createEl('strong', '', match[2]))
+    } else if (match[3] !== undefined) {
+      parent.appendChild(createEl('em', '', match[3]))
+    } else if (match[4] !== undefined && match[5] !== undefined) {
+      const label = match[4]
+      const href = match[5].trim()
+      if (href.startsWith('#')) {
+        const chapterSlug = href.slice(1).toLowerCase()
+        const target = docsIndex.find((d) => d.slug === chapterSlug || d.id === chapterSlug)
+        if (target) {
+          const link = createEl('a', '', label)
+          link.href = `#docs-${target.id}`
+          link.addEventListener('click', (e) => {
+            e.preventDefault()
+            void openDoc(target.id)
+          })
+          parent.appendChild(link)
+        } else {
+          parent.appendChild(document.createTextNode(label))
+        }
+      } else if (href === '/explore') {
+        const link = createEl('a', '', label)
+        link.href = '#explore'
+        link.addEventListener('click', (e) => {
+          e.preventDefault()
+          setSpace('explore')
+        })
+        parent.appendChild(link)
+      } else if (href.startsWith('https://')) {
+        const link = createEl('a', '', label)
+        link.href = href
+        link.target = '_blank'
+        link.rel = 'noreferrer'
+        parent.appendChild(link)
+      } else {
+        parent.appendChild(document.createTextNode(label))
+      }
+    }
+    lastIndex = tokenRe.lastIndex
+  }
+  if (lastIndex < text.length) {
+    parent.appendChild(document.createTextNode(text.slice(lastIndex)))
+  }
+}
+
+function renderMarkdownBlocks(container, markdown) {
+  const lines = markdown.replace(/\r\n/g, '\n').split('\n')
+  let i = 0
+
+  while (i < lines.length) {
+    const raw = lines[i]
+    const trimmed = raw.trim()
+
+    if (!trimmed || /^<!--[\s\S]*?-->$/.test(trimmed)) {
+      i += 1
+      continue
+    }
+
+    // Fenced code block
+    if (trimmed.startsWith('```')) {
+      const codeLines = []
+      i += 1
+      while (i < lines.length && !lines[i].trim().startsWith('```')) {
+        codeLines.push(lines[i])
+        i += 1
+      }
+      if (i < lines.length) i += 1
+      const pre = document.createElement('pre')
+      pre.appendChild(createEl('code', '', codeLines.join('\n')))
+      container.appendChild(pre)
+      continue
+    }
+
+    // :::lead ... ::: callout
+    if (trimmed.startsWith(':::')) {
+      const innerLines = []
+      i += 1
+      while (i < lines.length && lines[i].trim() !== ':::') {
+        innerLines.push(lines[i])
+        i += 1
+      }
+      if (i < lines.length) i += 1
+      const box = createEl('div', 'docs-lead')
+      appendInlineMarkdown(box, innerLines.join(' ').trim())
+      container.appendChild(box)
+      continue
+    }
+
+    // Markdown <details><summary>...</summary>...</details> rendered as a flat obsidian card (zero <details> tags!)
+    if (trimmed.startsWith('<details')) {
+      const innerLines = []
+      let summaryTitle = 'Walkthrough'
+      i += 1
+      while (i < lines.length && !lines[i].trim().startsWith('</details>')) {
+        const line = lines[i]
+        const sumMatch = /^<summary>([\s\S]*?)<\/summary>$/i.exec(line.trim())
+        if (sumMatch) {
+          summaryTitle = sumMatch[1].trim()
+        } else {
+          innerLines.push(line)
+        }
+        i += 1
+      }
+      if (i < lines.length) i += 1
+      const card = createEl('div', 'docs-callout')
+      card.appendChild(createEl('p', 'docs-callout-title', summaryTitle))
+      renderMarkdownBlocks(card, innerLines.join('\n'))
+      container.appendChild(card)
+      continue
+    }
+
+    // Horizontal rule
+    if (/^(?:---|\*\*\*|___)$/.test(trimmed)) {
+      container.appendChild(document.createElement('hr'))
+      i += 1
+      continue
+    }
+
+    // Heading
+    const headingMatch = /^(#{1,4})\s+(.+)$/.exec(trimmed)
+    if (headingMatch) {
+      const level = headingMatch[1].length
+      const h = document.createElement(`h${level}`)
+      appendInlineMarkdown(h, headingMatch[2].trim())
+      container.appendChild(h)
+      i += 1
+      continue
+    }
+
+    // Blockquote
+    if (trimmed.startsWith('>')) {
+      const quoteLines = []
+      while (i < lines.length && lines[i].trim().startsWith('>')) {
+        quoteLines.push(lines[i].trim().replace(/^>\s?/, ''))
+        i += 1
+      }
+      const bq = document.createElement('blockquote')
+      appendInlineMarkdown(bq, quoteLines.join(' '))
+      container.appendChild(bq)
+      continue
+    }
+
+    // Pipe table
+    if (trimmed.startsWith('|') && i + 1 < lines.length && /^\|[\s:|-]+\|$/.test(lines[i + 1].trim())) {
+      const splitCells = (row) =>
+        row
+          .trim()
+          .replace(/^\||\|$/g, '')
+          .split('|')
+          .map((c) => c.trim())
+      const headers = splitCells(trimmed)
+      i += 2
+      const rows = []
+      while (i < lines.length && lines[i].trim().startsWith('|')) {
+        rows.push(splitCells(lines[i]))
+        i += 1
+      }
+      const wrap = createEl('div', 'docs-table-wrap')
+      const table = createEl('table', 'docs-table')
+      const thead = document.createElement('thead')
+      const hr = document.createElement('tr')
+      for (const hCell of headers) {
+        const th = document.createElement('th')
+        appendInlineMarkdown(th, hCell)
+        hr.appendChild(th)
+      }
+      thead.appendChild(hr)
+      table.appendChild(thead)
+      const tbody = document.createElement('tbody')
+      for (const r of rows) {
+        const tr = document.createElement('tr')
+        for (const cell of r) {
+          const td = document.createElement('td')
+          appendInlineMarkdown(td, cell)
+          tr.appendChild(td)
+        }
+        tbody.appendChild(tr)
+      }
+      table.appendChild(tbody)
+      wrap.appendChild(table)
+      container.appendChild(wrap)
+      continue
+    }
+
+    // Unordered list
+    if (/^[-*]\s+/.test(trimmed)) {
+      const ul = document.createElement('ul')
+      while (i < lines.length && /^[-*]\s+/.test(lines[i].trim())) {
+        const li = document.createElement('li')
+        appendInlineMarkdown(li, lines[i].trim().replace(/^[-*]\s+/, ''))
+        ul.appendChild(li)
+        i += 1
+      }
+      container.appendChild(ul)
+      continue
+    }
+
+    // Ordered list
+    if (/^\d+\.\s+/.test(trimmed)) {
+      const ol = document.createElement('ol')
+      while (i < lines.length && /^\d+\.\s+/.test(lines[i].trim())) {
+        const li = document.createElement('li')
+        appendInlineMarkdown(li, lines[i].trim().replace(/^\d+\.\s+/, ''))
+        ol.appendChild(li)
+        i += 1
+      }
+      container.appendChild(ol)
+      continue
+    }
+
+    // Paragraph (join contiguous plain lines)
+    const paraLines = []
+    while (
+      i < lines.length &&
+      lines[i].trim() &&
+      !/^(?:#{1,4}\s|```|:::|>|[-*]\s|\d+\.\s|<details|<!--|\||---$)/.test(lines[i].trim())
+    ) {
+      paraLines.push(lines[i].trim())
+      i += 1
+    }
+    if (paraLines.length > 0) {
+      const p = document.createElement('p')
+      appendInlineMarkdown(p, paraLines.join(' '))
+      container.appendChild(p)
+    } else {
+      i += 1
+    }
+  }
+}
+
+function highlightActiveDocNav() {
+  document.querySelectorAll('.docs-nav-btn').forEach((btn) => {
+    btn.classList.toggle('is-active', btn.dataset.docId === activeDocId)
+  })
+}
+
+async function openDoc(docId) {
+  activeDocId = docId
+  highlightActiveDocNav()
+  const contentEl = $('docs-content')
+  const eyebrowEl = $('docs-eyebrow')
+  if (!contentEl) return
+
+  try {
+    const doc = await requestJson(`/api/desktop/docs/${encodeURIComponent(docId)}`)
+    if (eyebrowEl) eyebrowEl.textContent = doc.eyebrow || 'Docs'
+    clearChildren(contentEl)
+    renderMarkdownBlocks(contentEl, doc.markdown || '')
+    const reader = document.querySelector('.docs-reader')
+    if (reader) reader.scrollTop = 0
+  } catch (error) {
+    clearChildren(contentEl)
+    contentEl.appendChild(
+      createEl('div', 'empty-card', error instanceof Error ? error.message : 'Could not load document.'),
+    )
+  }
+}
+
+async function loadDocsIndex() {
+  try {
+    const data = await requestJson('/api/desktop/docs')
+    docsIndex = Array.isArray(data.docs) ? data.docs : []
+    docsLoaded = true
+
+    const manifestoNav = $('docs-manifesto-nav')
+    const guideNav = $('docs-guide-nav')
+    if (manifestoNav) clearChildren(manifestoNav)
+    if (guideNav) clearChildren(guideNav)
+
+    for (const item of docsIndex) {
+      const btn = createEl('button', 'docs-nav-btn', item.label || item.title)
+      btn.type = 'button'
+      btn.dataset.docId = item.id
+      btn.addEventListener('click', () => void openDoc(item.id))
+      if (item.section === 'manifesto') {
+        manifestoNav?.appendChild(btn)
+      } else {
+        guideNav?.appendChild(btn)
+      }
+    }
+
+    if (docsIndex.length > 0) {
+      await openDoc(activeDocId ?? docsIndex[0].id)
+    }
+  } catch (error) {
+    const contentEl = $('docs-content')
+    if (contentEl) {
+      clearChildren(contentEl)
+      contentEl.appendChild(
+        createEl('div', 'empty-card', error instanceof Error ? error.message : 'Could not load docs index.'),
+      )
+    }
+  }
+}
+
+/* ── App Status Rendering (Rail + Space 2 Studio + Space 5 Settings & Node) ── */
 
 function renderStudio(studio) {
   const activeFolder = studio.activeFolder
@@ -514,7 +830,7 @@ function renderStudio(studio) {
   }
 }
 
-function renderUnifiedStatus(status) {
+function renderAppStatus(status) {
   latestStatus = status
   const { activeNode, localNode, studio, engine } = status
 
@@ -539,7 +855,7 @@ function renderUnifiedStatus(status) {
   // Space 2: Embedded Live Studio
   renderStudio(studio)
 
-  // Space 4: Local Node & Engine
+  // Space 5: Settings & Node
   const rustAvailable = Boolean(engine.rust.available)
   if (localNode.running && localNode.engine) {
     selectedLocalNodeEngine = localNode.engine
@@ -553,13 +869,13 @@ function renderUnifiedStatus(status) {
   if (rsChoiceBtn) {
     rsChoiceBtn.disabled = !rustAvailable
     rsChoiceBtn.classList.toggle('is-active', selectedLocalNodeEngine === 'rust')
-    rsChoiceBtn.title = rustAvailable ? 'Run built-in Local Node on native Rust engine' : engine.rust.buildHint
+    rsChoiceBtn.title = rustAvailable ? 'Run built-in Local Node using the Rust version' : engine.rust.buildHint
   }
 
   const engineHint = $('local-node-engine-hint')
   if (engineHint) {
     if (!rustAvailable) {
-      engineHint.textContent = `Rust engine optional · compile with: ${engine.rust.buildHint}`
+      engineHint.textContent = `Rust version optional · compile with: ${engine.rust.buildHint}`
       engineHint.classList.remove('hidden')
     } else {
       engineHint.classList.add('hidden')
@@ -568,13 +884,13 @@ function renderUnifiedStatus(status) {
 
   const localDot = $('local-node-dot')
   localDot.classList.toggle('is-live', Boolean(localNode.running))
-  const runningEngineName = localNode.engine === 'rust' ? 'Rust' : 'TypeScript'
+  const runningEngineName = localNode.engine === 'rust' ? 'Rust version' : 'TypeScript version'
   $('local-node-headline').textContent = localNode.running
     ? `Built-in Local Node (${runningEngineName}) · 127.0.0.1:${localNode.port}`
     : 'Built-in Local Node · Off'
   $('local-node-subline').textContent = localNode.running
     ? `Serving xpscapes-node@1 locally at ${localNode.url}. Data stored in ${localNode.dataDir}.`
-    : `Starts an embedded loopback node on 127.0.0.1:${localNode.configuredPort} for hosting repos, Curated Venues, and encrypted Vault backups locally.`
+    : `Starts a local loopback node on 127.0.0.1:${localNode.configuredPort} for hosting repos, Curated Venues, and encrypted Vault backups on this computer.`
 
   const keyEl = $('local-node-key')
   if (localNode.running && localNode.nodeKey) {
@@ -608,13 +924,13 @@ function renderUnifiedStatus(status) {
   $('bench-rs-dot').classList.toggle('is-live', rustAvailable)
   $('bench-rs-status').textContent = rustAvailable ? 'Built' : 'Not compiled'
   if (!rustAvailable) {
-    $('bench-rs-detail').textContent = `Optional native engine · build with: ${engine.rust.buildHint}`
+    $('bench-rs-detail').textContent = `Optional Rust version · build with: ${engine.rust.buildHint}`
   }
 }
 
 async function loadStatus() {
   const status = await requestJson('/api/desktop/status')
-  renderUnifiedStatus(status)
+  renderAppStatus(status)
   return status
 }
 
@@ -635,6 +951,7 @@ async function loadExplore() {
     noteEl.classList.add('hidden')
   }
 
+  // Space 1 (Explore): Human-centered discovery via Curated Venues ONLY
   const venuesGrid = $('explore-venues-grid')
   clearChildren(venuesGrid)
   if (!data.venues.length) {
@@ -694,48 +1011,51 @@ async function loadExplore() {
     }
   }
 
-  const scapesGrid = $('explore-scapes-grid')
-  clearChildren(scapesGrid)
-  if (!data.repos.length) {
-    scapesGrid.appendChild(createEl('div', 'empty-card', 'No public Scapes listed on this node yet.'))
-  } else {
-    for (const repo of data.repos) {
-      const card = createEl('div', 'card scape-card')
-      const top = createEl('div', '')
-      const head = createEl('div', 'card-head')
-      head.appendChild(createEl('h3', '', repo.title ?? repo.slug ?? repo.name ?? 'Scape'))
-      head.appendChild(createEl('span', 'badge', repo.releaseBranch ?? 'main'))
-      top.appendChild(head)
-      const subtitle = repo.slug || repo.name || ''
-      if (subtitle) top.appendChild(createEl('p', 'mono muted', subtitle))
-      if (repo.latest?.manifest) {
-        top.appendChild(createEl('p', 'mono muted', `${repo.latest.manifest.slice(0, 22)}…`))
+  // Space 5 (Settings & Node → Developer & Advanced → Raw Node Catalog)
+  const devCatalogGrid = $('dev-catalog-grid')
+  if (devCatalogGrid) {
+    clearChildren(devCatalogGrid)
+    if (!data.repos.length) {
+      devCatalogGrid.appendChild(createEl('div', 'empty-card', 'No repositories listed on this node catalog yet.'))
+    } else {
+      for (const repo of data.repos) {
+        const card = createEl('div', 'card scape-card')
+        const top = createEl('div', '')
+        const head = createEl('div', 'card-head')
+        head.appendChild(createEl('h3', '', repo.title ?? repo.slug ?? repo.name ?? 'Scape'))
+        head.appendChild(createEl('span', 'badge', repo.releaseBranch ?? 'main'))
+        top.appendChild(head)
+        const subtitle = repo.slug || repo.name || ''
+        if (subtitle) top.appendChild(createEl('p', 'mono muted', subtitle))
+        if (repo.latest?.manifest) {
+          top.appendChild(createEl('p', 'mono muted', `${repo.latest.manifest.slice(0, 22)}…`))
+        }
+        card.appendChild(top)
+
+        const target = {
+          title: repo.title ?? repo.slug ?? repo.name ?? 'Scape',
+          slug: repo.slug || repo.name || undefined,
+          releaseId: repo.latest?.id || undefined,
+          manifest: repo.latest?.manifest || undefined,
+        }
+        const canOpen = Boolean(repo.latest?.packageUrl || repo.latest?.manifest || target.slug)
+
+        const actions = createEl('div', 'scape-card-actions')
+        const playBtn = createEl('button', 'btn btn-primary', 'Play')
+        playBtn.type = 'button'
+        playBtn.disabled = !canOpen
+        playBtn.addEventListener('click', () => void playExploreTarget(target))
+
+        const inspectBtn = createEl('button', 'btn btn-secondary', 'Inspect')
+        inspectBtn.type = 'button'
+        inspectBtn.disabled = !canOpen
+        inspectBtn.addEventListener('click', () => void inspectExploreTarget(target))
+
+        actions.appendChild(playBtn)
+        actions.appendChild(inspectBtn)
+        card.appendChild(actions)
+        devCatalogGrid.appendChild(card)
       }
-      card.appendChild(top)
-
-      const target = {
-        title: repo.title ?? repo.slug ?? repo.name ?? 'Scape',
-        slug: repo.slug || repo.name || undefined,
-        releaseId: repo.latest?.id || undefined,
-        manifest: repo.latest?.manifest || undefined,
-      }
-      const canOpen = Boolean(repo.latest?.packageUrl || repo.latest?.manifest || target.slug)
-
-      const actions = createEl('div', 'scape-card-actions')
-      const playBtn = createEl('button', 'btn btn-primary', 'Play')
-      playBtn.type = 'button'
-      playBtn.disabled = !canOpen
-      playBtn.addEventListener('click', () => void playExploreTarget(target))
-
-      const inspectBtn = createEl('button', 'btn btn-secondary', 'Inspect')
-      inspectBtn.type = 'button'
-      inspectBtn.disabled = !canOpen
-      inspectBtn.addEventListener('click', () => void inspectExploreTarget(target))
-
-      actions.appendChild(playBtn)
-      actions.appendChild(inspectBtn)
-      card.appendChild(actions)
-      scapesGrid.appendChild(card)
     }
   }
 }
@@ -806,7 +1126,9 @@ async function toggleLocalNode() {
         method: 'POST',
         body: { engine: selectedLocalNodeEngine },
       })
-      showToast(`Built-in Local Node (${selectedLocalNodeEngine === 'rust' ? 'Rust' : 'TypeScript'}) running.`)
+      showToast(
+        `Built-in Local Node (${selectedLocalNodeEngine === 'rust' ? 'Rust version' : 'TypeScript version'}) running.`,
+      )
     }
     await loadStatus()
     await loadExplore()
@@ -830,9 +1152,9 @@ async function selectLocalNodeEngine(engine) {
       })
       await loadStatus()
       await loadExplore()
-      showToast(`Switched Local Node engine to ${engine === 'rust' ? 'Rust' : 'TypeScript'}.`)
+      showToast(`Switched Local Node to ${engine === 'rust' ? 'Rust version' : 'TypeScript version'}.`)
     } catch (error) {
-      showToast(error instanceof Error ? error.message : 'Could not switch Local Node engine.')
+      showToast(error instanceof Error ? error.message : 'Could not switch Local Node version.')
       await loadStatus()
     }
   }
@@ -913,7 +1235,7 @@ function wireEvents() {
 
   $('rail-node-pill')?.addEventListener('click', () => setSpace('node'))
 
-  // Space 1: Explore, Local .scape File, Player Stage, Inspector
+  // Space 1: Explore (Curated Venues), Local .scape File, Player Stage, Inspector
   $('explore-refresh-btn')?.addEventListener('click', () => void loadExplore())
   $('explore-open-local-btn')?.addEventListener('click', () => {
     const input = $('explore-local-file-input')
@@ -980,10 +1302,22 @@ function wireEvents() {
     }
   })
 
-  // Space 4: Local Node Engine Toggle & Mode Switcher
+  // Space 5: Settings & Node + Developer & Advanced drawer
   $('engine-select-ts')?.addEventListener('click', () => void selectLocalNodeEngine('typescript'))
   $('engine-select-rs')?.addEventListener('click', () => void selectLocalNodeEngine('rust'))
   $('local-node-toggle-btn')?.addEventListener('click', () => void toggleLocalNode())
+
+  $('dev-advanced-toggle-btn')?.addEventListener('click', () => {
+    const panel = $('dev-advanced-panel')
+    const btn = $('dev-advanced-toggle-btn')
+    if (!panel || !btn) return
+    const nextOpen = panel.classList.contains('hidden')
+    panel.classList.toggle('hidden', !nextOpen)
+    btn.setAttribute('aria-expanded', String(nextOpen))
+    btn.textContent = nextOpen ? 'Hide Developer Tools' : 'Show Developer Tools'
+  })
+
+  $('dev-catalog-refresh-btn')?.addEventListener('click', () => void loadExplore())
 
   document.querySelectorAll('.mode-option').forEach((btn) => {
     btn.addEventListener('click', () => {

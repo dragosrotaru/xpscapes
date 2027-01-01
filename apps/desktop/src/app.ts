@@ -14,6 +14,7 @@ import {
   verifyDesktopRequest,
 } from './lib/security.ts'
 import { BenchmarkService } from './modules/benchmark/_services/benchmark-service.ts'
+import { DocsService } from './modules/docs/_services/docs-service.ts'
 import { resolveActiveNodeTarget, validateNodeModeSelection } from './modules/local-node/_domain/node-mode.ts'
 import { LocalNodeController } from './modules/local-node/_services/local-node-controller.ts'
 import { StudioService, type StudioLaunchCommand } from './modules/studio-bridge/_services/studio-service.ts'
@@ -117,6 +118,7 @@ export async function startDesktopApp(options: DesktopAppOptions = {}): Promise<
   const localNode = new LocalNodeController(configStore, {
     findRustBinary: () => benchmarkService.findRustBinary(),
   })
+  const docsService = new DocsService(repoRoot)
   const vaultBridge = await VaultBridge.start({
     homeDir,
     scryptN: options.scryptN,
@@ -150,7 +152,7 @@ export async function startDesktopApp(options: DesktopAppOptions = {}): Promise<
     })
   }
 
-  const buildUnifiedStatus = async () => {
+  const buildAppStatus = async () => {
     const [vaultSummary, localNodeStatus, studioState] = await Promise.all([
       vaultBridge.getSummary(),
       localNode.getStatus(),
@@ -255,7 +257,7 @@ export async function startDesktopApp(options: DesktopAppOptions = {}): Promise<
       return
     }
 
-    // Unified Obsidian UI assets (strict CSP, zero inline scripts)
+    // XP Scapes Obsidian UI assets (strict CSP, zero inline scripts)
     if (req.method === 'GET' && (pathname === '/' || pathname === '/index.html')) {
       const html = Buffer.from(indexTemplate.replace('__XP_CSRF_TOKEN__', csrfToken), 'utf8')
       res.writeHead(200, {
@@ -295,9 +297,27 @@ export async function startDesktopApp(options: DesktopAppOptions = {}): Promise<
       return
     }
 
-    // Unified status across all 4 spaces
+    // App status across all spaces
     if (req.method === 'GET' && pathname === '/api/desktop/status') {
-      sendDesktopJson(res, 200, await buildUnifiedStatus())
+      sendDesktopJson(res, 200, await buildAppStatus())
+      return
+    }
+
+    // Space 4: Built-in Docs & Manifesto served from single-source repoRoot/docs/
+    if (req.method === 'GET' && pathname === '/api/desktop/docs') {
+      sendDesktopJson(res, 200, { docs: docsService.list() })
+      return
+    }
+    if (req.method === 'GET' && rawPath.startsWith('/api/desktop/docs/')) {
+      const rawId = rawPath.slice('/api/desktop/docs/'.length)
+      if (!rawId || rawId.includes('/') || rawId.includes('\\') || /%(?:2e|2f|5c|00)/i.test(rawId)) {
+        throw new DesktopHttpError(400, 'Invalid document identifier.')
+      }
+      const parsedId = pathname.slice('/api/desktop/docs/'.length)
+      if (parsedId !== rawId) {
+        throw new DesktopHttpError(400, 'Invalid document identifier.')
+      }
+      sendDesktopJson(res, 200, docsService.read(rawId))
       return
     }
 
