@@ -1,7 +1,7 @@
 [package]
 name = "xpscapes-desktop"
 version = "0.1.0"
-description = "XP Scapes unified native desktop shell combining Vault, Studio workspace, verified playback, built-in Local Node, and dual-engine benchmarks"
+description = "XP Scapes native desktop app shell for Vault, Studio workspace, verified playback, built-in Local Node, and dual-engine benchmarks"
 edition = "2021"
 
 [build-dependencies]

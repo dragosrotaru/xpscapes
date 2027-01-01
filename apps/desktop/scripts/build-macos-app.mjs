@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Zero-dependency macOS `.app` bundle assembler for the Unified XP Scapes Native Desktop Shell.
+ * Zero-dependency macOS `.app` bundle assembler for the XP Scapes App Native Desktop Shell.
  *
  * Packages the compiled Tauri v2 release binary (`xpscapes-desktop`), brand icon (`icon.icns`),
  * and `Info.plist` into a double-clickable macOS application bundle at:
@@ -12,11 +12,16 @@
 import { spawnSync } from 'node:child_process'
 import {
   chmodSync,
+  closeSync,
   copyFileSync,
   cpSync,
   existsSync,
+  lstatSync,
   mkdirSync,
+  openSync,
+  readdirSync,
   readFileSync,
+  readSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -35,6 +40,7 @@ const RELEASE_BINARY_PATH = join(RELEASE_DIR, BINARY_NAME)
 const APP_BUNDLE_NAME = 'XP Scapes.app'
 const BUNDLE_OUT_DIR = join(RELEASE_DIR, 'bundle', 'macos')
 const APP_BUNDLE_DIR = join(BUNDLE_OUT_DIR, APP_BUNDLE_NAME)
+const CODESIGN_BIN = '/usr/bin/codesign'
 
 const MACHO_MAGICS = new Set([
   0xfeedface, // MH_MAGIC (32-bit BE)
@@ -54,16 +60,50 @@ function xmlEscape(value) {
     .replaceAll("'", '&apos;')
 }
 
-function assertMachOBinary(filePath) {
-  const buf = readFileSync(filePath)
-  if (buf.length < 4) {
-    throw new Error(`Compiled binary is truncated (${buf.length} bytes): ${filePath}`)
+function assertNoSymlinks(dirPath) {
+  const rootStat = lstatSync(dirPath)
+  if (rootStat.isSymbolicLink() || !rootStat.isDirectory()) {
+    throw new Error(`Refusing non-directory or symlink staged resource root: ${dirPath}`)
   }
-  const magic = buf.readUInt32BE(0)
+  const stack = [dirPath]
+  while (stack.length > 0) {
+    const current = stack.pop()
+    for (const entry of readdirSync(current)) {
+      const fullPath = join(current, entry)
+      const st = lstatSync(fullPath)
+      if (st.isSymbolicLink()) {
+        throw new Error(`Refusing symlink inside staged desktop resources: ${fullPath}`)
+      }
+      if (st.isDirectory()) {
+        stack.push(fullPath)
+      }
+    }
+  }
+}
+
+function assertMachOBinary(filePath) {
+  const st = lstatSync(filePath)
+  if (st.isSymbolicLink() || !st.isFile()) {
+    throw new Error(`Expected regular Mach-O binary at ${filePath}`)
+  }
+  if (st.size < 4) {
+    throw new Error(`Compiled binary is truncated (${st.size} bytes): ${filePath}`)
+  }
+  const header = Buffer.allocUnsafe(4)
+  const fd = openSync(filePath, 'r')
+  try {
+    const bytesRead = readSync(fd, header, 0, 4, 0)
+    if (bytesRead < 4) {
+      throw new Error(`Failed reading Mach-O header (${bytesRead} bytes): ${filePath}`)
+    }
+  } finally {
+    closeSync(fd)
+  }
+  const magic = header.readUInt32BE(0)
   if (!MACHO_MAGICS.has(magic)) {
     throw new Error(`Expected Mach-O executable at ${filePath}, got magic 0x${magic.toString(16).padStart(8, '0')}.`)
   }
-  return buf.length
+  return st.size
 }
 
 function buildInfoPlist({ productName, identifier, version, minSystemVersion }) {
@@ -97,6 +137,11 @@ function buildInfoPlist({ productName, identifier, version, minSystemVersion }) 
   <string>${xmlEscape(minSystemVersion)}</string>
   <key>LSRequiresCarbon</key>
   <false/>
+  <key>NSAppTransportSecurity</key>
+  <dict>
+    <key>NSAllowsLocalNetworking</key>
+    <true/>
+  </dict>
   <key>NSHighResolutionCapable</key>
   <true/>
   <key>NSMicrophoneUsageDescription</key>
@@ -108,32 +153,55 @@ function buildInfoPlist({ productName, identifier, version, minSystemVersion }) 
 `
 }
 
-function adHocSignBundle(appDir) {
+function signTarget(targetPath, { deep = false, useEntitlements = false } = {}) {
+  const args = ['--force']
+  if (deep) args.push('--deep')
+  args.push('--sign', '-')
+  if (useEntitlements && existsSync(ENTITLEMENTS_PATH)) {
+    args.push('--entitlements', ENTITLEMENTS_PATH)
+  }
+  args.push(targetPath)
+  return spawnSync(CODESIGN_BIN, args, { encoding: 'utf8' })
+}
+
+function adHocSignBundle(appDir, nestedBinaries = []) {
   if (process.platform !== 'darwin') {
     return { signed: false, reason: 'non-macOS host' }
   }
-  const probe = spawnSync('which', ['codesign'], { encoding: 'utf8' })
-  if (probe.status !== 0) {
-    return { signed: false, reason: 'codesign not found' }
+  if (!existsSync(CODESIGN_BIN)) {
+    return { signed: false, reason: `${CODESIGN_BIN} not found` }
   }
-  const args = ['--force', '--deep', '--sign', '-']
-  if (existsSync(ENTITLEMENTS_PATH)) {
-    args.push('--entitlements', ENTITLEMENTS_PATH)
-  }
-  args.push(appDir)
 
-  const signed = spawnSync('codesign', args, { encoding: 'utf8' })
-  if (signed.status === 0) {
-    return { signed: true, entitlements: existsSync(ENTITLEMENTS_PATH) }
+  const hasEntitlements = existsSync(ENTITLEMENTS_PATH)
+  for (const nestedBin of nestedBinaries) {
+    const nestedSigned = signTarget(nestedBin, { deep: false, useEntitlements: hasEntitlements })
+    if (nestedSigned.status !== 0) {
+      const nestedErr = (nestedSigned.stderr || 'unknown codesign error').trim()
+      process.stderr.write(
+        `Warning: ad-hoc signing with entitlements failed for ${nestedBin} (${nestedErr}); retrying without entitlements.\n`,
+      )
+      const nestedFallback = signTarget(nestedBin, { deep: false, useEntitlements: false })
+      if (nestedFallback.status !== 0) {
+        const fbErr = (nestedFallback.stderr || nestedErr).trim()
+        throw new Error(`Ad-hoc codesign failed for nested binary ${nestedBin}: ${fbErr}`)
+      }
+    }
   }
-  // Retry plain ad-hoc signature without entitlements if the host rejects entitlement signing.
-  const fallback = spawnSync('codesign', ['--force', '--deep', '--sign', '-', appDir], {
-    encoding: 'utf8',
-  })
+
+  const signed = signTarget(appDir, { deep: true, useEntitlements: hasEntitlements })
+  if (signed.status === 0) {
+    return { signed: true, entitlements: hasEntitlements }
+  }
+
+  const primaryErr = (signed.stderr || 'unknown codesign error').trim()
+  process.stderr.write(
+    `Warning: ad-hoc signing with entitlements failed (${primaryErr}); falling back to plain ad-hoc signature.\n`,
+  )
+  const fallback = signTarget(appDir, { deep: true, useEntitlements: false })
   if (fallback.status === 0) {
     return { signed: true, entitlements: false }
   }
-  const errText = (fallback.stderr || signed.stderr || 'unknown codesign error').trim()
+  const errText = (fallback.stderr || primaryErr).trim()
   throw new Error(`Ad-hoc codesign failed: ${errText}`)
 }
 
@@ -170,16 +238,23 @@ function main() {
 
   copyFileSync(ICON_ICNS_PATH, join(resourcesDir, 'icon.icns'))
 
-  // Optionally include staged daemon resources or bundled Node sidecar if present.
+  // Optionally include staged daemon resources or bundled Node sidecar if present (rejecting symlinks).
+  const nestedBinaries = []
   const stagedResources = join(TAURI_DIR, 'resources')
-  if (existsSync(stagedResources) && statSync(stagedResources).isDirectory()) {
-    cpSync(stagedResources, join(resourcesDir, 'resources'), { recursive: true })
+  if (existsSync(stagedResources)) {
+    assertNoSymlinks(stagedResources)
+    cpSync(stagedResources, join(resourcesDir, 'resources'), { recursive: true, dereference: false })
   }
   const stagedNode = join(TAURI_DIR, 'binaries', 'xpscapes-node')
-  if (existsSync(stagedNode) && statSync(stagedNode).isFile()) {
+  if (existsSync(stagedNode)) {
+    const nodeStat = lstatSync(stagedNode)
+    if (nodeStat.isSymbolicLink() || !nodeStat.isFile()) {
+      throw new Error(`Refusing symlink or non-file staged Node binary: ${stagedNode}`)
+    }
     const destNode = join(macOsDir, 'xpscapes-node')
     copyFileSync(stagedNode, destNode)
     chmodSync(destNode, 0o755)
+    nestedBinaries.push(destNode)
   }
 
   const plistXml = buildInfoPlist({ productName, identifier, version, minSystemVersion })
@@ -187,7 +262,7 @@ function main() {
   writeFileSync(join(contentsDir, 'PkgInfo'), 'APPL????', 'ascii')
 
   const binaryBytes = process.platform === 'darwin' ? assertMachOBinary(destBinaryPath) : statSync(destBinaryPath).size
-  const signResult = adHocSignBundle(APP_BUNDLE_DIR)
+  const signResult = adHocSignBundle(APP_BUNDLE_DIR, nestedBinaries)
 
   process.stdout.write(`Built macOS bundle: ${APP_BUNDLE_DIR}\n`)
   process.stdout.write(`Executable:         ${destBinaryPath} (${binaryBytes} bytes)\n`)

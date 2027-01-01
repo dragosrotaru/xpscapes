@@ -1,4 +1,4 @@
-//! Pure, zero-dependency security primitives for the XP Scapes unified Tauri desktop shell.
+//! Pure, zero-dependency security primitives for the XP Scapes App Tauri desktop shell.
 //!
 //! Includes:
 //! - Cross-platform OS CSPRNG (`fill_os_random`, `generate_launch_secret`)
@@ -351,7 +351,7 @@ pub fn hmac_sha256_hex(key: impl AsRef<[u8]>, message: impl AsRef<[u8]>) -> Stri
     hex_encode(&hmac_sha256(key.as_ref(), message.as_ref()))
 }
 
-/// Computes the expected per-launch proof for the Unified XP Scapes Desktop daemon.
+/// Computes the expected per-launch proof for the XP Scapes App desktop daemon.
 pub fn compute_desktop_launch_proof(secret: &str, port: u16) -> String {
     hmac_sha256_hex(secret, format!("{DESKTOP_READY_PROOF_PREFIX}{port}"))
 }

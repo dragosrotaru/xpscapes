@@ -17,7 +17,8 @@
         "minHeight": 680,
         "backgroundColor": "#0c0c10",
         "resizable": true,
-        "center": true
+        "center": true,
+        "create": false
       }
     ],
     "security": {
@@ -35,8 +36,8 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ],
-    "shortDescription": "Unified XP Scapes native desktop app for Vault, Studio, Playback, and Local Node",
-    "longDescription": "XP Scapes runs a private loopback desktop daemon verified by per-launch HMAC-SHA256, uniting local-first Vault identity, Studio authoring, verified Scape playback, and a built-in Local Node.",
+    "shortDescription": "XP Scapes native desktop app for Vault, Studio, Playback, and Local Node",
+    "longDescription": "XP Scapes App runs a private loopback desktop daemon verified by per-launch HMAC-SHA256, combining local-first Vault identity, Studio authoring, verified Scape playback, and a built-in Local Node.",
     "category": "Utility",
     "macOS": {
       "entitlements": "entitlements.plist",
