@@ -26,13 +26,23 @@ export type LocalNodeStatus = {
   readonly counts: LocalNodeCounts
 }
 
+export type HydratedVenue = {
+  readonly id: string | null
+  readonly venue: string | null
+  readonly title: string
+  readonly description: string
+  readonly status: string
+  readonly historyCount: number
+  readonly items: readonly Record<string, unknown>[]
+}
+
 export type ExploreSnapshot = {
   readonly reachable: boolean
   readonly mode: ActiveNodeTarget['mode']
   readonly label: string
   readonly activeNodeUrl: string | null
   readonly repos: readonly Record<string, unknown>[]
-  readonly venues: readonly Record<string, unknown>[]
+  readonly venues: readonly HydratedVenue[]
   readonly fetchedAt: string
   readonly note?: string
 }
@@ -46,6 +56,54 @@ const EMPTY_COUNTS: LocalNodeCounts = {
   venues: 0,
 }
 
+const MAX_REMOTE_JSON_BYTES = 2 * 1024 * 1024
+const MAX_HYDRATED_VENUES = 12
+const UTF8_DECODER = new TextDecoder('utf-8', { fatal: true })
+
+async function readBoundedBytes(res: Response, maxBytes: number): Promise<Uint8Array | null> {
+  const rawLength = res.headers.get('content-length')
+  if (rawLength !== null) {
+    const declared = Number(rawLength)
+    if (Number.isFinite(declared) && declared > maxBytes) {
+      try {
+        await res.body?.cancel()
+      } catch {
+        // Ignore cancel errors
+      }
+      return null
+    }
+  }
+  if (!res.body) {
+    const buf = new Uint8Array(await res.arrayBuffer())
+    return buf.byteLength <= maxBytes ? buf : null
+  }
+  const reader = res.body.getReader()
+  const chunks: Uint8Array[] = []
+  let total = 0
+  try {
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      if (!value) continue
+      total += value.byteLength
+      if (total > maxBytes) {
+        await reader.cancel()
+        return null
+      }
+      chunks.push(value)
+    }
+  } finally {
+    reader.releaseLock()
+  }
+  const merged = new Uint8Array(total)
+  let offset = 0
+  for (const chunk of chunks) {
+    merged.set(chunk, offset)
+    offset += chunk.byteLength
+  }
+  return merged
+}
+
 async function fetchJsonWithTimeout(url: string, timeoutMs: number): Promise<Record<string, unknown> | null> {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), timeoutMs)
@@ -53,10 +111,20 @@ async function fetchJsonWithTimeout(url: string, timeoutMs: number): Promise<Rec
     const res = await fetch(url, {
       method: 'GET',
       headers: { Accept: 'application/json' },
+      redirect: 'error',
       signal: controller.signal,
     })
-    if (!res.ok) return null
-    const data = (await res.json()) as unknown
+    if (!res.ok) {
+      try {
+        await res.body?.cancel()
+      } catch {
+        // Ignore cancel errors
+      }
+      return null
+    }
+    const bytes = await readBoundedBytes(res, MAX_REMOTE_JSON_BYTES)
+    if (!bytes) return null
+    const data = JSON.parse(UTF8_DECODER.decode(bytes)) as unknown
     if (!data || typeof data !== 'object' || Array.isArray(data)) return null
     return data as Record<string, unknown>
   } catch {
@@ -69,6 +137,57 @@ async function fetchJsonWithTimeout(url: string, timeoutMs: number): Promise<Rec
 function readCount(obj: Record<string, unknown> | null, key: keyof LocalNodeCounts): number {
   const val = obj?.[key]
   return typeof val === 'number' && Number.isFinite(val) ? val : 0
+}
+
+function normalizeVenueView(hint: Record<string, unknown>, full: Record<string, unknown> | null): HydratedVenue {
+  const record =
+    full?.record && typeof full.record === 'object' && !Array.isArray(full.record)
+      ? (full.record as Record<string, unknown>)
+      : null
+
+  const venueId =
+    (typeof record?.venue === 'string' && record.venue) || (typeof hint.venue === 'string' && hint.venue) || null
+  const id = (typeof full?.id === 'string' && full.id) || (typeof hint.id === 'string' && hint.id) || null
+  const title =
+    (typeof record?.title === 'string' && record.title) ||
+    (typeof full?.title === 'string' && full.title) ||
+    (typeof hint.title === 'string' && hint.title) ||
+    venueId ||
+    id ||
+    'Curated Venue'
+  const description =
+    (typeof record?.description === 'string' && record.description) ||
+    (typeof full?.description === 'string' && full.description) ||
+    (typeof hint.description === 'string' && hint.description) ||
+    ''
+  const status =
+    (typeof full?.status === 'string' && full.status) || (typeof hint.status === 'string' && hint.status) || 'active'
+  const historyCount =
+    typeof full?.historyCount === 'number' && Number.isFinite(full.historyCount)
+      ? full.historyCount
+      : typeof hint.historyCount === 'number' && Number.isFinite(hint.historyCount)
+        ? hint.historyCount
+        : 1
+  const rawItems = Array.isArray(record?.items)
+    ? record.items
+    : Array.isArray(full?.items)
+      ? full.items
+      : Array.isArray(hint.items)
+        ? hint.items
+        : []
+  const items = rawItems.filter(
+    (item): item is Record<string, unknown> => Boolean(item) && typeof item === 'object' && !Array.isArray(item),
+  )
+
+  return {
+    id,
+    venue: venueId,
+    title,
+    description,
+    status,
+    historyCount,
+    items,
+  }
 }
 
 /**
@@ -126,15 +245,25 @@ export class LocalNodeController {
       ensurePrivateDir(this.keysDir)
       ensurePrivateDir(this.dataDir)
 
-      this.running = await startNode({
-        host: '127.0.0.1',
-        port: requestedPort,
-        dataDir: this.dataDir,
-        nodeKeyPath: this.nodeKeyPath,
-        requireHardware: false,
-        requireGrants: false,
-        rateLimitPerMinute: 0,
-      })
+      try {
+        this.running = await startNode({
+          host: '127.0.0.1',
+          port: requestedPort,
+          dataDir: this.dataDir,
+          nodeKeyPath: this.nodeKeyPath,
+          requireHardware: false,
+          requireGrants: false,
+          rateLimitPerMinute: 0,
+        })
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException | null)?.code === 'EADDRINUSE') {
+          throw new DesktopHttpError(
+            409,
+            `Local node port ${requestedPort} is already in use. Choose another port or stop the other listener.`,
+          )
+        }
+        throw error
+      }
 
       const patch: { localNodePort?: number; localNodeAutoStart?: boolean } = {}
       if (options.port !== undefined && options.port > 0) {
@@ -234,7 +363,23 @@ export class LocalNodeController {
       ])
       if (catalog || venuesRes) {
         const repos = Array.isArray(catalog?.repos) ? (catalog.repos as Record<string, unknown>[]) : []
-        const venues = Array.isArray(venuesRes?.venues) ? (venuesRes.venues as Record<string, unknown>[]) : []
+        const rawVenueHints = Array.isArray(venuesRes?.venues)
+          ? venuesRes.venues
+              .filter(
+                (item): item is Record<string, unknown> =>
+                  Boolean(item) && typeof item === 'object' && !Array.isArray(item),
+              )
+              .slice(0, MAX_HYDRATED_VENUES)
+          : []
+        const venues = await Promise.all(
+          rawVenueHints.map(async (hint) => {
+            const venueId = typeof hint.venue === 'string' && hint.venue.length > 0 ? hint.venue : null
+            const hydrated = venueId
+              ? await fetchJsonWithTimeout(`${origin}/api/v1/venues/${encodeURIComponent(venueId)}`, 3500)
+              : null
+            return normalizeVenueView(hint, hydrated)
+          }),
+        )
         return {
           reachable: true,
           mode: target.mode,

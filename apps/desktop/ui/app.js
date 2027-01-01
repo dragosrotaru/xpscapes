@@ -96,6 +96,11 @@ function renderUnifiedStatus(status) {
   $('studio-open-link').href = studio.studioServer.url
   $('studio-output-link').href = studio.studioServer.outputUrl
   $('studio-remote-link').href = studio.studioServer.remoteUrl
+  const viewerLink = $('studio-viewer-link')
+  if (viewerLink) {
+    viewerLink.href = studio.viewerUrl
+    viewerLink.classList.toggle('hidden', !studio.viewerAvailable)
+  }
 
   const foldersList = $('studio-folders-list')
   clearChildren(foldersList)
@@ -179,8 +184,9 @@ function renderUnifiedStatus(status) {
   document.querySelectorAll('.mode-option').forEach((btn) => {
     btn.classList.toggle('is-active', btn.dataset.nodeMode === activeNode.mode)
   })
-  if (activeNode.customNodeUrl) {
-    $('custom-node-input').value = activeNode.customNodeUrl
+  const customInput = $('custom-node-input')
+  if (activeNode.customNodeUrl && customInput && document.activeElement !== customInput) {
+    customInput.value = activeNode.customNodeUrl
   }
 
   // Engine availability
@@ -221,8 +227,10 @@ async function loadExplore() {
     for (const venue of data.venues) {
       const card = createEl('div', 'card')
       const head = createEl('div', 'card-head')
-      head.appendChild(createEl('h3', '', venue.title ?? venue.name ?? venue.id ?? 'Curated Venue'))
-      head.appendChild(createEl('span', 'badge', venue.status ?? 'Live'))
+      head.appendChild(createEl('h3', '', venue.title ?? venue.venue ?? venue.id ?? 'Curated Venue'))
+      const itemCount = Array.isArray(venue.items) ? venue.items.length : 0
+      const badgeLabel = itemCount > 0 ? `${venue.status ?? 'active'} · ${itemCount} works` : (venue.status ?? 'active')
+      head.appendChild(createEl('span', 'badge', badgeLabel))
       card.appendChild(head)
       if (venue.description) card.appendChild(createEl('p', 'muted', venue.description))
       venuesGrid.appendChild(card)
@@ -342,14 +350,24 @@ async function runBenchmark() {
 
     if (result.rust.available) {
       $('bench-rs-dot').classList.add('is-live')
+      $('bench-rs-dot').classList.remove('is-warn')
       $('bench-rs-status').textContent = 'Measured'
       $('bench-rs-p50').textContent = result.rust.parsed.p50Ms !== null ? `${result.rust.parsed.p50Ms} ms` : '—'
       $('bench-rs-p95').textContent = result.rust.parsed.p95Ms !== null ? `${result.rust.parsed.p95Ms} ms` : '—'
       $('bench-rs-speedup').textContent =
         result.comparison.rustSpeedupVsTsP50 !== null ? `${result.comparison.rustSpeedupVsTsP50}x` : '—'
       $('bench-rs-detail').textContent = `Binary · ${result.rust.binaryPath}`
+    } else if (result.rust.error) {
+      $('bench-rs-dot').classList.remove('is-live')
+      $('bench-rs-dot').classList.add('is-warn')
+      $('bench-rs-status').textContent = 'Error'
+      $('bench-rs-p50').textContent = '—'
+      $('bench-rs-p95').textContent = '—'
+      $('bench-rs-speedup').textContent = '—'
+      $('bench-rs-detail').textContent = `Error · ${result.rust.error}`
     } else {
       $('bench-rs-dot').classList.remove('is-live')
+      $('bench-rs-dot').classList.remove('is-warn')
       $('bench-rs-status').textContent = 'Not compiled'
       $('bench-rs-p50').textContent = '—'
       $('bench-rs-p95').textContent = '—'

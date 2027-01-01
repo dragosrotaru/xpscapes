@@ -65,7 +65,20 @@ function readFiniteNumber(obj: Record<string, unknown>, keys: readonly string[])
   return null
 }
 
-/** Parses JSON output from `xpscapes-rs bench --json`. */
+function readDurationMs(
+  nested: Record<string, unknown>,
+  raw: Record<string, unknown>,
+  msKeys: readonly string[],
+  usKeys: readonly string[],
+): number | null {
+  const ms = readFiniteNumber(nested, msKeys) ?? readFiniteNumber(raw, msKeys)
+  if (ms !== null) return roundMs(ms)
+  const us = readFiniteNumber(nested, usKeys) ?? readFiniteNumber(raw, usKeys)
+  if (us !== null) return roundMs(us / 1000)
+  return null
+}
+
+/** Parses JSON output from `xpscapes-rs bench <path> --frames N --json` (supports ms, us, and fps fields). */
 export function parseRustBenchOutput(stdout: string): ParsedRustBenchmark {
   const parsed = JSON.parse(stdout.trim()) as unknown
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
@@ -76,10 +89,12 @@ export function parseRustBenchOutput(stdout: string): ParsedRustBenchmark {
     raw.total && typeof raw.total === 'object' && !Array.isArray(raw.total)
       ? (raw.total as Record<string, unknown>)
       : raw
-  const p50Ms = readFiniteNumber(nestedTotal, ['p50Ms', 'p50_ms']) ?? readFiniteNumber(raw, ['p50Ms', 'p50_ms'])
-  const p95Ms = readFiniteNumber(nestedTotal, ['p95Ms', 'p95_ms']) ?? readFiniteNumber(raw, ['p95Ms', 'p95_ms'])
+
+  const p50Ms = readDurationMs(nestedTotal, raw, ['p50Ms', 'p50_ms'], ['p50Us', 'p50_us'])
+  const p95Ms = readDurationMs(nestedTotal, raw, ['p95Ms', 'p95_ms'], ['p95Us', 'p95_us'])
   const opsPerSec =
-    readFiniteNumber(nestedTotal, ['opsPerSec', 'ops_per_sec']) ?? readFiniteNumber(raw, ['opsPerSec', 'ops_per_sec'])
+    readFiniteNumber(nestedTotal, ['opsPerSec', 'ops_per_sec', 'fps', 'framesPerSec', 'frames_per_sec']) ??
+    readFiniteNumber(raw, ['opsPerSec', 'ops_per_sec', 'fps', 'framesPerSec', 'frames_per_sec'])
   const manifestDigest =
     typeof raw.manifestDigest === 'string'
       ? raw.manifestDigest

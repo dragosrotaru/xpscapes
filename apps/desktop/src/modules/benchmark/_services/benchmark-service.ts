@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process'
-import { accessSync, constants, existsSync } from 'node:fs'
+import { accessSync, constants, lstatSync, statSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { performance } from 'node:perf_hooks'
 import { promisify } from 'node:util'
@@ -10,6 +10,7 @@ import { header } from '@xpscapes/scape-core/scape/header'
 import { inventoryDirectory } from '@xpscapes/scape-core/scape/inventory'
 import { readSelection } from '@xpscapes/scape-core/selection'
 import { DesktopHttpError } from '../../../lib/security.ts'
+import { readBoundedScapePal } from '../../studio-bridge/_services/studio-service.ts'
 import {
   computeLatencyStats,
   parseRustBenchOutput,
@@ -86,8 +87,11 @@ export type BenchmarkServiceOptions = {
 }
 
 function isExecutableFile(candidate: string): boolean {
-  if (!existsSync(candidate)) return false
   try {
+    const lstat = lstatSync(candidate)
+    if (lstat.isSymbolicLink()) return false
+    const stat = statSync(candidate)
+    if (!stat.isFile()) return false
     accessSync(candidate, constants.X_OK)
     return true
   } catch {
@@ -139,12 +143,16 @@ export class BenchmarkService {
   }
 
   async run(options: { readonly scapePath?: string; readonly iterations?: number } = {}): Promise<BenchmarkResult> {
+    if (options.scapePath !== undefined && /[\0\r\n]/.test(options.scapePath)) {
+      throw new DesktopHttpError(400, 'Scape path contains invalid control characters.')
+    }
     const candidatePath = options.scapePath?.trim()
       ? resolve(options.scapePath.trim())
       : (this.resolveDefaultScapePath() ?? resolve(this.repoRoot, 'examples', 'first-light'))
 
-    if (!existsSync(join(candidatePath, 'scape.pal'))) {
-      throw new DesktopHttpError(400, `Cannot benchmark: scape.pal not found in ${candidatePath}.`)
+    const scapePalRead = readBoundedScapePal(candidatePath)
+    if (scapePalRead.text === null) {
+      throw new DesktopHttpError(400, `Cannot benchmark: ${scapePalRead.error}`)
     }
 
     const rawIterations = options.iterations ?? 25
@@ -158,28 +166,32 @@ export class BenchmarkService {
     }
     const iterations = rawIterations
 
-    const inventory = inventoryDirectory(candidatePath)
-    const selection = [...inventory.entry, ...inventory.media].filter((p) => !inventory.unplayable.includes(p))
-    const files = readSelection(candidatePath, selection)
-    const scapePalBytes = files.get('scape.pal')
-    if (!scapePalBytes) {
-      throw new DesktopHttpError(400, 'scape.pal could not be read from the target Scape folder.')
-    }
-    const parsedHeader = header(utf8.decode(scapePalBytes))
-
+    let parsedHeader: ReturnType<typeof header>
+    let files: Map<string, Uint8Array<ArrayBuffer>>
     const palTexts = new Map<string, string>()
-    for (const [path, bytes] of files) {
-      if (path.startsWith('content/') && path.endsWith('.pal')) {
-        const entryName = path.slice('content/'.length, -'.pal'.length)
-        palTexts.set(entryName, utf8.decode(bytes).trim())
+    const initialAsts = new Map<string, Ast>()
+
+    try {
+      parsedHeader = header(scapePalRead.text)
+      const inventory = inventoryDirectory(candidatePath)
+      const selection = [...inventory.entry, ...inventory.media].filter((p) => !inventory.unplayable.includes(p))
+      files = readSelection(candidatePath, selection)
+      for (const [path, bytes] of files) {
+        if (path.startsWith('content/') && path.endsWith('.pal')) {
+          const entryName = path.slice('content/'.length, -'.pal'.length)
+          const text = utf8.decode(bytes).trim()
+          palTexts.set(entryName, text)
+          initialAsts.set(entryName, parse(text))
+        }
       }
+    } catch (error) {
+      throw new DesktopHttpError(
+        400,
+        error instanceof Error ? error.message : 'Target folder is not a valid benchmarkable Scape.',
+      )
     }
 
     // Determine which entries are numeric/control expressions once so eval timing is deterministic.
-    const initialAsts = new Map<string, Ast>()
-    for (const [name, source] of palTexts) {
-      initialAsts.set(name, parse(source))
-    }
     const numericEntries: string[] = []
     const scope = {
       signals: BENCHMARK_SIGNALS,
@@ -243,7 +255,7 @@ export class BenchmarkService {
       try {
         const { stdout } = await execFileAsync(
           rustBin,
-          ['bench', '--json', '--path', candidatePath, '--iterations', String(iterations)],
+          ['bench', candidatePath, '--frames', String(iterations), '--json'],
           { timeout: 15_000, maxBuffer: 2 * 1024 * 1024 },
         )
         const parsed = parseRustBenchOutput(stdout)

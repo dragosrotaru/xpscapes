@@ -1,6 +1,6 @@
 import { request as httpRequest, type IncomingMessage, type ServerResponse } from 'node:http'
 import { startVaultApp, type RunningVaultApp, type VaultAppOptions } from '@xpscapes/vault/src/app.ts'
-import { sendDesktopJson } from '../../../lib/security.ts'
+import { DesktopHttpError, sendDesktopJson } from '../../../lib/security.ts'
 
 export type VaultBridgeSummary = {
   readonly healthy: boolean
@@ -34,6 +34,30 @@ const FORWARDED_RESPONSE_HEADERS = [
   'referrer-policy',
   'cross-origin-resource-policy',
 ] as const
+
+const VAULT_BRIDGE_TIMEOUT_MS = 30_000
+const VAULT_API_PATH_RE = /^\/api\/[a-z0-9/_-]+$/i
+const UNSAFE_PATH_RE = /(?:\/\/|\\|\p{Cc}|%(?:2e|2f|5c|00))/iu
+
+/**
+ * Strictly validates a stripped `/vault-api/*` path before forwarding to the embedded Vault daemon.
+ * - Rejects `//` prefix smuggling, backslashes, control chars, dot-segments, and encoded traversal with 400.
+ * - Only permits `/viewer.html` or `/api/[a-z0-9/_-]+` so Vault's HTML/JS (which contains Vault's internal CSRF token)
+ *   can never be fetched through `/vault-api/*`.
+ */
+export function assertAllowedVaultBridgePath(strippedPath: string): string {
+  if (!strippedPath.startsWith('/') || UNSAFE_PATH_RE.test(strippedPath)) {
+    throw new DesktopHttpError(400, 'Invalid Vault bridge path.')
+  }
+  const segments = strippedPath.split('/')
+  if (segments.some((seg) => seg === '.' || seg === '..')) {
+    throw new DesktopHttpError(400, 'Invalid Vault bridge path.')
+  }
+  if (strippedPath !== '/viewer.html' && !VAULT_API_PATH_RE.test(strippedPath)) {
+    throw new DesktopHttpError(404, 'Not found.')
+  }
+  return strippedPath
+}
 
 /**
  * In-process bridge to the real `@xpscapes/vault` HTTP app (`apps/vault/src/app.ts`).
@@ -158,8 +182,14 @@ export class VaultBridge {
    * Proxies an already-authenticated Desktop request (`/vault-api/*`) directly to the embedded
    * in-process `@xpscapes/vault` instance over loopback, translating Desktop CSRF to Vault's session token.
    */
-  forwardRequest(req: IncomingMessage, res: ServerResponse, targetPathAndQuery: string): Promise<void> {
+  forwardRequest(req: IncomingMessage, res: ServerResponse, strippedPath: string, queryString = ''): Promise<void> {
+    const safePath = assertAllowedVaultBridgePath(strippedPath)
+    if (queryString && (!queryString.startsWith('?') || /\p{Cc}/u.test(queryString))) {
+      throw new DesktopHttpError(400, 'Invalid Vault bridge query string.')
+    }
+
     return new Promise((resolve) => {
+      let settled = false
       const method = req.method ?? 'GET'
       const isRead = method === 'GET' || method === 'HEAD'
       const headers: Record<string, string> = {
@@ -181,9 +211,10 @@ export class VaultBridge {
         {
           hostname: '127.0.0.1',
           port: this.vault.port,
-          path: targetPathAndQuery.startsWith('/') ? targetPathAndQuery : `/${targetPathAndQuery}`,
+          path: `${safePath}${queryString}`,
           method,
           headers,
+          timeout: VAULT_BRIDGE_TIMEOUT_MS,
         },
         (upRes) => {
           const outHeaders: Record<string, string> = {}
@@ -193,22 +224,54 @@ export class VaultBridge {
               outHeaders[name] = value
             }
           }
-          res.writeHead(upRes.statusCode ?? 502, outHeaders)
+          if (!res.headersSent && !res.writableEnded) {
+            res.writeHead(upRes.statusCode ?? 502, outHeaders)
+          }
           upRes.pipe(res)
-          upRes.once('end', () => resolve())
+          upRes.once('end', finish)
+          upRes.once('close', finish)
           upRes.once('error', () => {
             if (!res.writableEnded) res.end()
-            resolve()
+            finish()
           })
         },
       )
 
-      upstream.once('error', () => {
-        if (!res.writableEnded) {
-          sendDesktopJson(res, 502, { error: 'Embedded Vault bridge is temporarily unavailable.' })
-        }
+      const onReqAbortOrError = () => {
+        upstream.destroy()
+        finish()
+      }
+
+      const onResClose = () => {
+        if (!res.writableEnded) upstream.destroy()
+        finish()
+      }
+
+      function finish(): void {
+        if (settled) return
+        settled = true
+        req.off('aborted', onReqAbortOrError)
+        req.off('error', onReqAbortOrError)
+        res.off('close', onResClose)
         resolve()
+      }
+
+      req.once('aborted', onReqAbortOrError)
+      req.once('error', onReqAbortOrError)
+      res.once('close', onResClose)
+
+      upstream.once('timeout', () => {
+        upstream.destroy(new Error('Embedded Vault request timed out.'))
       })
+      upstream.once('error', () => {
+        if (!res.headersSent && !res.writableEnded) {
+          sendDesktopJson(res, 502, { error: 'Embedded Vault bridge is temporarily unavailable.' })
+        } else if (!res.writableEnded) {
+          res.end()
+        }
+        finish()
+      })
+      upstream.once('close', finish)
 
       if (isRead) {
         upstream.end()

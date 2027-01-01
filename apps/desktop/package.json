@@ -11,7 +11,6 @@
   },
   "dependencies": {
     "@xpscapes/node": "workspace:*",
-    "@xpscapes/plugins": "workspace:*",
     "@xpscapes/protocol": "workspace:*",
     "@xpscapes/scape-core": "workspace:*",
     "@xpscapes/vault": "workspace:*"

@@ -1,5 +1,6 @@
-import { chmodSync, mkdtempSync, mkdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { request as httpRequest } from 'node:http'
+import { chmodSync, mkdtempSync, mkdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { createServer, request as httpRequest, type Server } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -7,6 +8,8 @@ import { startDesktopApp, type RunningDesktopApp } from './app.ts'
 import { computeLatencyStats, parseRustBenchOutput } from './modules/benchmark/_domain/stats.ts'
 import { resolveActiveNodeTarget, validateNodeModeSelection } from './modules/local-node/_domain/node-mode.ts'
 import { summarizeScapeFolder } from './modules/studio-bridge/_domain/scape-folder.ts'
+import { normalizeStudioUrl } from './modules/studio-bridge/_services/studio-service.ts'
+import { assertAllowedVaultBridgePath } from './modules/vault-bridge/_services/vault-bridge.ts'
 
 const REPO_ROOT = resolve(import.meta.dirname, '..', '..', '..')
 const FIRST_LIGHT_DIR = join(REPO_ROOT, 'examples', 'first-light')
@@ -91,6 +94,23 @@ async function desktopGet(app: RunningDesktopApp, path: string) {
 describe('@xpscapes/desktop unified app', () => {
   const tempDirs: string[] = []
   const runningApps: RunningDesktopApp[] = []
+  const mockServers: Server[] = []
+
+  async function startMockHttp(
+    handler: (req: import('node:http').IncomingMessage, res: import('node:http').ServerResponse) => void,
+  ): Promise<string> {
+    const srv = createServer(handler)
+    await new Promise<void>((resolveSrv, rejectSrv) => {
+      srv.once('error', rejectSrv)
+      srv.listen(0, '127.0.0.1', () => {
+        srv.off('error', rejectSrv)
+        resolveSrv()
+      })
+    })
+    mockServers.push(srv)
+    const addr = srv.address() as AddressInfo
+    return `http://127.0.0.1:${addr.port}`
+  }
 
   function makeHome(): string {
     const dir = mkdtempSync(join(tmpdir(), 'xpscapes-desktop-test-'))
@@ -116,6 +136,11 @@ describe('@xpscapes/desktop unified app', () => {
     while (runningApps.length > 0) {
       const app = runningApps.pop()!
       await app.stop()
+    }
+    while (mockServers.length > 0) {
+      const srv = mockServers.pop()!
+      srv.closeAllConnections()
+      await new Promise<void>((resolveClose) => srv.close(() => resolveClose()))
     }
     while (tempDirs.length > 0) {
       const dir = tempDirs.pop()!
@@ -363,6 +388,12 @@ describe('@xpscapes/desktop unified app', () => {
     expect(packed.json.title).toBe('Amber Room')
     expect(String(packed.json.manifestDigest)).toMatch(/^sha256:[0-9a-f]{64}$/)
     expect(Number(packed.json.packageBytes)).toBeGreaterThan(44)
+    expect(packed.json.scapeBase64).toBeUndefined()
+
+    const packedWithBytes = await desktopPost(app, '/api/desktop/studio/pack-active', { includeBytes: true })
+    expect(packedWithBytes.status).toBe(200)
+    expect(typeof packedWithBytes.json.scapeBase64).toBe('string')
+    expect(String(packedWithBytes.json.scapeBase64).length).toBeGreaterThan(0)
   })
 
   it('runs a real TypeScript @xpscapes/scape-core benchmark and handles optional Rust binary comparison', async () => {
@@ -386,13 +417,13 @@ describe('@xpscapes/desktop unified app', () => {
     expect(rust.available).toBe(false)
     expect(rust.buildHint).toBe('cargo build --release --manifest-path crates/Cargo.toml')
 
-    // Verify real execFile Rust binary invocation & side-by-side digest comparison when binary exists
+    // Verify real execFile Rust binary invocation (`bench <path> --frames N --json`) & us/fps parsing
     const binDir = makeHome()
     const fakeRustBin = join(binDir, 'xpscapes-rs')
     const expectedDigest = String(res.json.manifestDigest)
     writeFileSync(
       fakeRustBin,
-      `#!/bin/sh\nprintf '{"p50Ms":0.05,"p95Ms":0.08,"opsPerSec":20000,"manifestDigest":"%s"}\\n' '${expectedDigest}'\n`,
+      `#!/bin/sh\nif [ "$1" != "bench" ] || [ "$3" != "--frames" ] || [ "$5" != "--json" ]; then exit 2; fi\nprintf '{"p50_us":50,"p95_us":80,"fps":20000,"manifest_digest":"%s"}\\n' '${expectedDigest}'\n`,
       'utf8',
     )
     chmodSync(fakeRustBin, 0o755)
@@ -402,9 +433,186 @@ describe('@xpscapes/desktop unified app', () => {
     expect(resRust.status).toBe(200)
     const rustMeasured = resRust.json.rust as Record<string, unknown>
     expect(rustMeasured.available).toBe(true)
+    const parsedRust = rustMeasured.parsed as Record<string, unknown>
+    expect(parsedRust.p50Ms).toBe(0.05)
+    expect(parsedRust.p95Ms).toBe(0.08)
+    expect(parsedRust.opsPerSec).toBe(20000)
     const comparison = resRust.json.comparison as Record<string, unknown>
     expect(comparison.digestMatch).toBe(true)
     expect(Number(comparison.rustSpeedupVsTsP50)).toBeGreaterThan(0)
+
+    // Rust binary exiting non-zero degrades cleanly with rust.error
+    const failBin = join(binDir, 'xpscapes-rs-fail')
+    writeFileSync(failBin, '#!/bin/sh\necho "boom" >&2\nexit 1\n', 'utf8')
+    chmodSync(failBin, 0o755)
+    const appFailRust = await bootApp({ rustBinaryPath: failBin })
+    const resFail = await desktopPost(appFailRust, '/api/desktop/benchmark', { iterations: 3 })
+    expect(resFail.status).toBe(200)
+    expect((resFail.json.rust as Record<string, unknown>).available).toBe(false)
+    expect(typeof (resFail.json.rust as Record<string, unknown>).error).toBe('string')
+
+    // Rust binary emitting malformed JSON degrades cleanly with rust.error
+    const badJsonBin = join(binDir, 'xpscapes-rs-badjson')
+    writeFileSync(badJsonBin, '#!/bin/sh\necho "not-json"\n', 'utf8')
+    chmodSync(badJsonBin, 0o755)
+    const appBadJson = await bootApp({ rustBinaryPath: badJsonBin })
+    const resBadJson = await desktopPost(appBadJson, '/api/desktop/benchmark', { iterations: 3 })
+    expect(resBadJson.status).toBe(200)
+    expect((resBadJson.json.rust as Record<string, unknown>).available).toBe(false)
+    expect(typeof (resBadJson.json.rust as Record<string, unknown>).error).toBe('string')
+
+    // Passing a directory as rustBinaryPath must not be treated as an executable file
+    const appDirRust = await bootApp({ rustBinaryPath: binDir })
+    const resDirRust = await desktopPost(appDirRust, '/api/desktop/benchmark', { iterations: 3 })
+    expect(resDirRust.status).toBe(200)
+    expect((resDirRust.json.rust as Record<string, unknown>).available).toBe(false)
+  })
+
+  it('blocks /vault-api/* static HTML/JS access (no internal CSRF leak) and path-smuggling / traversal', async () => {
+    const app = await bootApp()
+
+    for (const blockedStatic of [
+      '/vault-api',
+      '/vault-api/',
+      '/vault-api/index.html',
+      '/vault-api/app.js',
+      '/vault-api/styles.css',
+      '/vault-api/qr.js',
+    ]) {
+      const res = await desktopGet(app, blockedStatic)
+      expect(res.status, `Expected 404 for ${blockedStatic}`).toBe(404)
+      expect(res.text).not.toContain('xp-csrf')
+    }
+
+    for (const smuggled of [
+      '/vault-api//evil/index.html',
+      '/vault-api/../index.html',
+      '/vault-api/%2e%2e/index.html',
+      '/vault-api/api/..%2findex.html',
+      '/vault-api/api\\health',
+    ]) {
+      const res = await desktopGet(app, smuggled)
+      expect(res.status, `Expected 400 for ${smuggled}`).toBe(400)
+    }
+  })
+
+  it('rejects symlink, null-byte, and oversized scape.pal with HTTP 400 and keeps node-key.pem 0600 outside data/', async () => {
+    const app = await bootApp()
+
+    // Local Node key perms & placement outside data/
+    const started = await desktopPost(app, '/api/desktop/local-node/start', { port: 0 })
+    expect(started.status).toBe(200)
+    const localNode = started.json.localNode as Record<string, unknown>
+    const dataDir = String(localNode.dataDir)
+    const keyPath = join(app.homeDir, 'desktop', 'local-node', 'keys', 'node-key.pem')
+    expect(keyPath.startsWith(dataDir)).toBe(false)
+    expect(statSync(keyPath).mode & 0o777).toBe(0o600)
+
+    // EADDRINUSE returns 409 when port is already taken
+    const occupiedUrl = await startMockHttp((_req, res) => {
+      res.writeHead(200)
+      res.end('ok')
+    })
+    const occupiedPort = Number(new URL(occupiedUrl).port)
+    await desktopPost(app, '/api/desktop/local-node/stop', {})
+    const conflict = await desktopPost(app, '/api/desktop/local-node/start', { port: occupiedPort })
+    expect(conflict.status).toBe(409)
+
+    // Symlink scape.pal -> 400
+    const symDir = join(makeHome(), 'sym-scape')
+    mkdirSync(symDir, { recursive: true })
+    const realPal = join(makeHome(), 'real.pal')
+    writeFileSync(realPal, '(scape "Sym" :language 2)\n', 'utf8')
+    symlinkSync(realPal, join(symDir, 'scape.pal'))
+    expect((await desktopPost(app, '/api/desktop/studio/open', { path: symDir })).status).toBe(400)
+    expect((await desktopPost(app, '/api/desktop/benchmark', { scapePath: symDir, iterations: 2 })).status).toBe(400)
+
+    // Null byte path -> 400
+    expect((await desktopPost(app, '/api/desktop/studio/open', { path: '/tmp/bad\0path' })).status).toBe(400)
+    expect((await desktopPost(app, '/api/desktop/studio/pack-active', { path: '/tmp/bad\0path' })).status).toBe(400)
+    expect(
+      (await desktopPost(app, '/api/desktop/benchmark', { scapePath: '/tmp/bad\0path', iterations: 2 })).status,
+    ).toBe(400)
+
+    // Oversized (>64 KiB) scape.pal -> 400
+    const bigDir = join(makeHome(), 'big-scape')
+    mkdirSync(bigDir, { recursive: true })
+    writeFileSync(join(bigDir, 'scape.pal'), `(scape "${'A'.repeat(70_000)}" :language 2)\n`, 'utf8')
+    expect((await desktopPost(app, '/api/desktop/studio/open', { path: bigDir })).status).toBe(400)
+    expect((await desktopPost(app, '/api/desktop/benchmark', { scapePath: bigDir, iterations: 2 })).status).toBe(400)
+  })
+
+  it('hydrates real xpscapes-node@1 venue hints and rejects HTTP 302 redirects and oversized JSON in Explore', async () => {
+    const venueId = 'venue1:' + 'a'.repeat(64)
+
+    // 1) Real venue hint hydration
+    const venueServerUrl = await startMockHttp((req, res) => {
+      if (req.url === '/api/v1/catalog') {
+        res.writeHead(200, { 'Content-Type': 'application/json' })
+        res.end(JSON.stringify({ repos: [{ name: 'first-light', title: 'First Light' }] }))
+        return
+      }
+      if (req.url === '/api/v1/venues') {
+        res.writeHead(200, { 'Content-Type': 'application/json' })
+        res.end(
+          JSON.stringify({
+            venues: [{ id: 'stmt1:' + 'b'.repeat(64), venue: venueId, historyCount: 2 }],
+            nextCursor: null,
+          }),
+        )
+        return
+      }
+      if (req.url === `/api/v1/venues/${encodeURIComponent(venueId)}`) {
+        res.writeHead(200, { 'Content-Type': 'application/json' })
+        res.end(
+          JSON.stringify({
+            id: 'stmt1:' + 'b'.repeat(64),
+            status: 'active',
+            historyCount: 2,
+            record: {
+              venue: venueId,
+              title: 'XP Scapes · Launch Showcase',
+              description: 'Curated launch program for anyone to explore.',
+              items: [{ project: 'first-light', title: 'First Light' }],
+            },
+          }),
+        )
+        return
+      }
+      res.writeHead(404)
+      res.end('{}')
+    })
+
+    const app = await bootApp()
+    await desktopPost(app, '/api/desktop/node-mode', { mode: 'custom', customUrl: venueServerUrl })
+    const exploreOk = await desktopGet(app, '/api/desktop/explore')
+    expect(exploreOk.status).toBe(200)
+    const exploreData = JSON.parse(exploreOk.text) as Record<string, unknown>
+    expect(exploreData.reachable).toBe(true)
+    const venues = exploreData.venues as Record<string, unknown>[]
+    expect(venues).toHaveLength(1)
+    expect(venues[0]?.title).toBe('XP Scapes · Launch Showcase')
+    expect(venues[0]?.description).toBe('Curated launch program for anyone to explore.')
+    expect(Array.isArray(venues[0]?.items) ? venues[0].items.length : 0).toBe(1)
+
+    // 2) HTTP 302 redirect rejected (SSRF protection)
+    const redirectServerUrl = await startMockHttp((_req, res) => {
+      res.writeHead(302, { Location: venueServerUrl + '/api/v1/catalog' })
+      res.end()
+    })
+    await desktopPost(app, '/api/desktop/node-mode', { mode: 'custom', customUrl: redirectServerUrl })
+    const exploreRedirect = JSON.parse((await desktopGet(app, '/api/desktop/explore')).text) as Record<string, unknown>
+    expect(exploreRedirect.reachable).toBe(false)
+
+    // 3) Oversized >2 MiB JSON rejected (OOM protection)
+    const hugeServerUrl = await startMockHttp((_req, res) => {
+      const huge = `{"repos":[{"pad":"${'x'.repeat(2_300_000)}"}]}`
+      res.writeHead(200, { 'Content-Type': 'application/json' })
+      res.end(huge)
+    })
+    await desktopPost(app, '/api/desktop/node-mode', { mode: 'custom', customUrl: hugeServerUrl })
+    const exploreHuge = JSON.parse((await desktopGet(app, '/api/desktop/explore')).text) as Record<string, unknown>
+    expect(exploreHuge.reachable).toBe(false)
   })
 
   it('serves the dark obsidian UI shell with strict CSP, zero blue buttons, zero accordions, and zero "players" text', async () => {
@@ -435,6 +643,8 @@ describe('@xpscapes/desktop unified app', () => {
     const jsRes = await desktopGet(app, '/app.js')
     expect(jsRes.status).toBe(200)
     expect(jsRes.text).not.toMatch(/\bplayers\b/i)
+    expect(jsRes.text).not.toMatch(/\b(?:innerHTML|outerHTML|insertAdjacentHTML|document\.write)\b/)
+    expect(jsRes.text).not.toMatch(/\beval\s*\(|new\s+Function\b/)
   })
 })
 
@@ -474,6 +684,26 @@ describe('@xpscapes/desktop pure domain modules', () => {
     expect(parsed.p95Ms).toBe(0.4)
     expect(parsed.opsPerSec).toBe(4000)
     expect(parsed.manifestDigest).toBe('sha256:abc')
+
+    const parsedUs = parseRustBenchOutput('{"p50_us":150,"p95_us":300,"fps":6666}')
+    expect(parsedUs.p50Ms).toBe(0.15)
+    expect(parsedUs.p95Ms).toBe(0.3)
+    expect(parsedUs.opsPerSec).toBe(6666)
+  })
+
+  it('validates Studio URLs and Vault bridge allowlisted paths strictly', () => {
+    expect(normalizeStudioUrl('http://127.0.0.1:5175/')).toBe('http://127.0.0.1:5175')
+    expect(normalizeStudioUrl('http://localhost:5175')).toBe('http://localhost:5175')
+    expect(() => normalizeStudioUrl('javascript:alert(1)')).toThrow()
+    expect(() => normalizeStudioUrl('https://evil.example')).toThrow()
+    expect(() => normalizeStudioUrl('http://user:pass@127.0.0.1:5175')).toThrow()
+
+    expect(assertAllowedVaultBridgePath('/viewer.html')).toBe('/viewer.html')
+    expect(assertAllowedVaultBridgePath('/api/health')).toBe('/api/health')
+    expect(() => assertAllowedVaultBridgePath('/')).toThrow()
+    expect(() => assertAllowedVaultBridgePath('/index.html')).toThrow()
+    expect(() => assertAllowedVaultBridgePath('//evil/api/health')).toThrow()
+    expect(() => assertAllowedVaultBridgePath('/api/../index.html')).toThrow()
   })
 
   it('summarizes valid and invalid Scape folders deterministically', () => {

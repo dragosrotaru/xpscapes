@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, readFileSync } from 'node:fs'
+import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { pack } from '@xpscapes/scape-core/package'
 import { inventoryDirectory } from '@xpscapes/scape-core/scape/inventory'
@@ -29,32 +29,106 @@ export type PackedActiveScape = {
   readonly manifestDigest: string
   readonly packageBytes: number
   readonly fileCount: number
-  readonly scapeBase64: string
+  readonly scapeBase64?: string
 }
 
 const DEFAULT_STUDIO_URL = 'http://127.0.0.1:5175'
+const MAX_SCAPE_PAL_BYTES = 64 * 1024
+const MAX_BASE64_PACKAGE_BYTES = 32 * 1024 * 1024
+const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]', '::1'])
+const UTF8_DECODER = new TextDecoder('utf-8', { fatal: true })
 
-function inspectFolderOnDisk(folderPath: string): ScapeFolderSummary {
+/**
+ * Validates `studioUrl` (`XPS_STUDIO_URL`) so UI `.href` links can never receive `javascript:` or remote origins.
+ * Permits only loopback `http:` / `https:` URLs with no credentials, query string, or fragment.
+ */
+export function normalizeStudioUrl(raw: string): string {
+  const trimmed = raw.trim()
+  if (!trimmed || /[\0\r\n\s]/.test(trimmed)) {
+    throw new Error('Studio URL must be a valid loopback http:// or https:// address.')
+  }
+  let parsed: URL
+  try {
+    parsed = new URL(trimmed)
+  } catch {
+    throw new Error(`Invalid Studio URL "${raw}".`)
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error(`Studio URL must use http:// or https://, got "${parsed.protocol}".`)
+  }
+  if (!LOOPBACK_HOSTS.has(parsed.hostname.toLowerCase())) {
+    throw new Error(
+      `Studio URL must point to loopback (127.0.0.1, localhost, or [::1]), refusing "${parsed.hostname}".`,
+    )
+  }
+  if (parsed.username || parsed.password || parsed.search || parsed.hash) {
+    throw new Error('Studio URL must not include credentials, query strings, or fragments.')
+  }
+  return parsed.origin
+}
+
+/**
+ * Safely reads `scape.pal` without following symlinks or blocking on FIFOs, capped at 64 KiB.
+ * Returns `{ text }` or `{ error }` for user-facing 400 responses.
+ */
+export function readBoundedScapePal(
+  folderPath: string,
+): { text: string; error?: undefined } | { text: null; error: string } {
   const abs = resolve(folderPath)
   const dirStat = lstatSync(abs, { throwIfNoEntry: false })
-  if (!dirStat || !dirStat.isDirectory()) {
-    return summarizeScapeFolder(abs, null, null)
+  if (!dirStat || dirStat.isSymbolicLink() || !dirStat.isDirectory()) {
+    return { text: null, error: 'Folder does not exist or is a symbolic link.' }
   }
   const scapePalPath = join(abs, 'scape.pal')
   const fileStat = lstatSync(scapePalPath, { throwIfNoEntry: false })
-  if (!fileStat || !fileStat.isFile() || fileStat.isSymbolicLink()) {
-    return summarizeScapeFolder(abs, null, null)
+  if (!fileStat || fileStat.isSymbolicLink() || !fileStat.isFile()) {
+    return { text: null, error: 'Folder does not contain a plain scape.pal file.' }
   }
-  const scapePalText = readFileSync(scapePalPath, 'utf8')
+  if (fileStat.size > MAX_SCAPE_PAL_BYTES) {
+    return { text: null, error: `scape.pal exceeds the ${MAX_SCAPE_PAL_BYTES} byte limit.` }
+  }
+  let fd: number
+  try {
+    fd = openSync(scapePalPath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0))
+  } catch {
+    return { text: null, error: 'Could not open scape.pal safely.' }
+  }
+  try {
+    const info = fstatSync(fd)
+    if (!info.isFile()) {
+      return { text: null, error: 'scape.pal is not a regular file.' }
+    }
+    if (info.size > MAX_SCAPE_PAL_BYTES) {
+      return { text: null, error: `scape.pal exceeds the ${MAX_SCAPE_PAL_BYTES} byte limit.` }
+    }
+    const bytes = readFileSync(fd)
+    if (bytes.byteLength > MAX_SCAPE_PAL_BYTES) {
+      return { text: null, error: `scape.pal exceeds the ${MAX_SCAPE_PAL_BYTES} byte limit.` }
+    }
+    return { text: UTF8_DECODER.decode(bytes) }
+  } catch {
+    return { text: null, error: 'scape.pal is not valid UTF-8.' }
+  } finally {
+    closeSync(fd)
+  }
+}
+
+function inspectFolderOnDisk(folderPath: string): ScapeFolderSummary {
+  const abs = resolve(folderPath)
+  const read = readBoundedScapePal(abs)
+  if (read.text === null) {
+    const summary = summarizeScapeFolder(abs, null, null)
+    return { ...summary, error: read.error }
+  }
   const inventory = inventoryDirectory(abs)
-  return summarizeScapeFolder(abs, scapePalText, inventory)
+  return summarizeScapeFolder(abs, read.text, inventory)
 }
 
 async function probeLocalUrl(url: string, timeoutMs = 250): Promise<boolean> {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), timeoutMs)
   try {
-    const res = await fetch(url, { method: 'HEAD', signal: controller.signal })
+    const res = await fetch(url, { method: 'HEAD', redirect: 'error', signal: controller.signal })
     return res.status >= 200 && res.status < 500
   } catch {
     return false
@@ -81,7 +155,7 @@ export class StudioService {
     this.configStore = options.configStore
     const starterCandidate = resolve(options.repoRoot, 'examples', 'first-light')
     this.defaultStarterPath = existsSync(join(starterCandidate, 'scape.pal')) ? starterCandidate : null
-    this.studioUrl = (options.studioUrl ?? process.env.XPS_STUDIO_URL ?? DEFAULT_STUDIO_URL).replace(/\/+$/, '')
+    this.studioUrl = normalizeStudioUrl(options.studioUrl ?? process.env.XPS_STUDIO_URL ?? DEFAULT_STUDIO_URL)
     this.probeStudio = options.probeStudio ?? true
     this.viewerDistPath = resolve(options.repoRoot, 'apps', 'player', 'dist', 'viewer.html')
   }
@@ -92,7 +166,7 @@ export class StudioService {
 
   resolveActiveScapePath(): string | null {
     const config = this.configStore.get()
-    if (config.activeStudioFolder && existsSync(join(config.activeStudioFolder, 'scape.pal'))) {
+    if (config.activeStudioFolder && readBoundedScapePal(config.activeStudioFolder).text !== null) {
       return config.activeStudioFolder
     }
     return this.defaultStarterPath
@@ -161,8 +235,18 @@ export class StudioService {
     return this.getState()
   }
 
-  async packActiveFolder(overridePath?: string): Promise<PackedActiveScape> {
-    const targetPath = overridePath ? resolve(overridePath) : this.resolveActiveScapePath()
+  async packActiveFolder(
+    options: { readonly path?: string; readonly includeBytes?: boolean } = {},
+  ): Promise<PackedActiveScape> {
+    let targetPath: string | null
+    if (options.path !== undefined) {
+      if (/[\0\r\n]/.test(options.path)) {
+        throw new DesktopHttpError(400, 'Folder path contains invalid control characters.')
+      }
+      targetPath = resolve(options.path)
+    } else {
+      targetPath = this.resolveActiveScapePath()
+    }
     if (!targetPath) {
       throw new DesktopHttpError(400, 'No active local Scape folder is configured.')
     }
@@ -170,17 +254,38 @@ export class StudioService {
     if (!summary.valid) {
       throw new DesktopHttpError(400, summary.error ?? 'Active folder is not a valid Scape.')
     }
-    const inventory = inventoryDirectory(targetPath)
-    const selection = [...inventory.entry, ...inventory.media].filter((p) => !inventory.unplayable.includes(p))
-    const files = readSelection(targetPath, selection)
-    const packed = await pack(files)
+    let files: Map<string, Uint8Array<ArrayBuffer>>
+    let packed: Awaited<ReturnType<typeof pack>>
+    try {
+      const inventory = inventoryDirectory(targetPath)
+      const selection = [...inventory.entry, ...inventory.media].filter((p) => !inventory.unplayable.includes(p))
+      files = readSelection(targetPath, selection)
+      packed = await pack(files)
+    } catch (error) {
+      throw new DesktopHttpError(400, error instanceof Error ? error.message : 'Could not pack Scape folder.')
+    }
+
+    const includeBytes = options.includeBytes === true
+    if (includeBytes && packed.data.byteLength > MAX_BASE64_PACKAGE_BYTES) {
+      throw new DesktopHttpError(
+        413,
+        `Packed Scape (${packed.data.byteLength} bytes) exceeds the ${MAX_BASE64_PACKAGE_BYTES} byte inline transfer limit.`,
+      )
+    }
+
     return {
       path: targetPath,
       title: summary.title,
       manifestDigest: packed.id,
       packageBytes: packed.data.byteLength,
       fileCount: files.size,
-      scapeBase64: Buffer.from(packed.data.buffer, packed.data.byteOffset, packed.data.byteLength).toString('base64'),
+      ...(includeBytes
+        ? {
+            scapeBase64: Buffer.from(packed.data.buffer, packed.data.byteOffset, packed.data.byteLength).toString(
+              'base64',
+            ),
+          }
+        : {}),
     }
   }
 }

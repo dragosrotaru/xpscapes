@@ -16,7 +16,7 @@ import { BenchmarkService } from './modules/benchmark/_services/benchmark-servic
 import { resolveActiveNodeTarget, validateNodeModeSelection } from './modules/local-node/_domain/node-mode.ts'
 import { LocalNodeController } from './modules/local-node/_services/local-node-controller.ts'
 import { StudioService } from './modules/studio-bridge/_services/studio-service.ts'
-import { VaultBridge } from './modules/vault-bridge/_services/vault-bridge.ts'
+import { assertAllowedVaultBridgePath, VaultBridge } from './modules/vault-bridge/_services/vault-bridge.ts'
 
 export type DesktopAppOptions = {
   readonly homeDir?: string
@@ -66,6 +66,10 @@ export async function startDesktopApp(options: DesktopAppOptions = {}): Promise<
 
   const defaultLocalNodePort =
     options.localNodePort ?? Number(process.env.XPS_DESKTOP_LOCAL_NODE_PORT ?? DEFAULT_LOCAL_NODE_PORT)
+  if (!Number.isSafeInteger(defaultLocalNodePort) || defaultLocalNodePort < 0 || defaultLocalNodePort > 65_535) {
+    throw new Error(`Invalid XPS_DESKTOP_LOCAL_NODE_PORT "${defaultLocalNodePort}". Expected 0..65535.`)
+  }
+
   const homeDir = resolveDesktopHome(options.homeDir)
   const repoRoot = resolve(options.repoRoot ?? resolveDefaultRepoRoot())
   const uiDir = options.uiDir ?? resolveDefaultUiDir()
@@ -73,11 +77,6 @@ export async function startDesktopApp(options: DesktopAppOptions = {}): Promise<
 
   const configStore = new DesktopConfigStore(homeDir, { defaultLocalNodePort })
   const localNode = new LocalNodeController(configStore)
-  const vaultBridge = await VaultBridge.start({
-    homeDir,
-    scryptN: options.scryptN,
-    ...(options.officialSeedNodes !== undefined ? { officialSeedNodes: options.officialSeedNodes } : {}),
-  })
   const studioService = new StudioService({
     configStore,
     repoRoot,
@@ -88,6 +87,11 @@ export async function startDesktopApp(options: DesktopAppOptions = {}): Promise<
     repoRoot,
     resolveDefaultScapePath: () => studioService.resolveActiveScapePath(),
     rustBinaryPath: options.rustBinaryPath,
+  })
+  const vaultBridge = await VaultBridge.start({
+    homeDir,
+    scryptN: options.scryptN,
+    ...(options.officialSeedNodes !== undefined ? { officialSeedNodes: options.officialSeedNodes } : {}),
   })
 
   if (options.autoStartLocalNode !== false && configStore.get().localNodeAutoStart) {
@@ -136,13 +140,27 @@ export async function startDesktopApp(options: DesktopAppOptions = {}): Promise<
       return
     }
 
-    const url = new URL(req.url ?? '/', 'http://127.0.0.1')
+    const rawUrl = req.url ?? '/'
+    const qIdx = rawUrl.indexOf('?')
+    const rawPath = qIdx >= 0 ? rawUrl.slice(0, qIdx) : rawUrl
+
+    let url: URL
+    try {
+      url = new URL(rawUrl, 'http://127.0.0.1')
+    } catch {
+      throw new DesktopHttpError(400, 'Malformed request URL.')
+    }
     const pathname = url.pathname
 
-    // Mounted Pillar 2: Embedded @xpscapes/vault bridge (`/vault-api/*`)
-    if (pathname === '/vault-api' || pathname.startsWith('/vault-api/')) {
-      const stripped = pathname.slice('/vault-api'.length) || '/'
-      await vaultBridge.forwardRequest(req, res, `${stripped}${url.search}`)
+    // Mounted Pillar 2: Embedded @xpscapes/vault bridge (`/vault-api/*`) with strict raw+parsed path allowlist
+    if (rawPath === '/vault-api' || rawPath.startsWith('/vault-api/')) {
+      const rawStripped = rawPath.slice('/vault-api'.length) || '/'
+      const safeRaw = assertAllowedVaultBridgePath(rawStripped)
+      const parsedStripped = pathname.slice('/vault-api'.length) || '/'
+      if (parsedStripped !== safeRaw) {
+        throw new DesktopHttpError(400, 'Invalid Vault bridge path.')
+      }
+      await vaultBridge.forwardRequest(req, res, safeRaw, url.search)
       return
     }
 
@@ -247,7 +265,8 @@ export async function startDesktopApp(options: DesktopAppOptions = {}): Promise<
     if (req.method === 'POST' && pathname === '/api/desktop/studio/pack-active') {
       const body = await readDesktopJsonBody(req)
       const overridePath = typeof body.path === 'string' && body.path.trim() ? body.path.trim() : undefined
-      sendDesktopJson(res, 200, await studioService.packActiveFolder(overridePath))
+      const includeBytes = body.includeBytes === true
+      sendDesktopJson(res, 200, await studioService.packActiveFolder({ path: overridePath, includeBytes }))
       return
     }
 

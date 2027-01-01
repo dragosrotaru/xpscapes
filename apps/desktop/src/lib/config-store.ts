@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto'
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { nodeOrigin } from '@xpscapes/protocol/node/address'
@@ -22,17 +22,34 @@ export function resolveDesktopHome(override?: string): string {
   return resolve(override ?? process.env.XPSCAPES_HOME ?? join(homedir(), '.xpscapes'))
 }
 
+/** Ensures directory exists with strict 0700 permissions and refuses symlinks. */
 export function ensurePrivateDir(dir: string): void {
+  const existing = lstatSync(dir, { throwIfNoEntry: false })
+  if (existing) {
+    if (existing.isSymbolicLink() || !existing.isDirectory()) {
+      throw new Error(`Refusing non-directory or symbolic link at private path: ${dir}`)
+    }
+    chmodSync(dir, 0o700)
+    return
+  }
   mkdirSync(dir, { recursive: true, mode: 0o700 })
+  const created = lstatSync(dir)
+  if (created.isSymbolicLink() || !created.isDirectory()) {
+    throw new Error(`Refusing non-directory or symbolic link at private path: ${dir}`)
+  }
   chmodSync(dir, 0o700)
 }
 
 function writePrivateJsonAtomic(filePath: string, value: unknown): void {
   ensurePrivateDir(dirname(filePath))
+  const existing = lstatSync(filePath, { throwIfNoEntry: false })
+  if (existing && (existing.isSymbolicLink() || !existing.isFile())) {
+    throw new Error(`Refusing to overwrite symlink or non-file config: ${filePath}`)
+  }
   const payload = Buffer.from(JSON.stringify(value, null, 2) + '\n', 'utf8')
   const temp = `${filePath}.tmp.${process.pid}.${randomBytes(8).toString('hex')}`
   try {
-    writeFileSync(temp, payload, { mode: 0o600 })
+    writeFileSync(temp, payload, { mode: 0o600, flag: 'wx' })
     chmodSync(temp, 0o600)
     renameSync(temp, filePath)
   } catch (error) {
@@ -77,7 +94,7 @@ function sanitizeConfig(raw: unknown, defaultLocalNodePort: number): DesktopConf
   const folders: string[] = []
   if (Array.isArray(obj.studioFolders)) {
     for (const item of obj.studioFolders) {
-      if (typeof item === 'string' && item.trim().length > 0) {
+      if (typeof item === 'string' && item.trim().length > 0 && !/[\0\r\n]/.test(item)) {
         const normalized = resolve(item.trim())
         if (!folders.includes(normalized)) folders.push(normalized)
         if (folders.length >= MAX_RECENT_STUDIO_FOLDERS) break
@@ -86,7 +103,9 @@ function sanitizeConfig(raw: unknown, defaultLocalNodePort: number): DesktopConf
   }
 
   const activeStudioFolder =
-    typeof obj.activeStudioFolder === 'string' && obj.activeStudioFolder.trim().length > 0
+    typeof obj.activeStudioFolder === 'string' &&
+    obj.activeStudioFolder.trim().length > 0 &&
+    !/[\0\r\n]/.test(obj.activeStudioFolder)
       ? resolve(obj.activeStudioFolder.trim())
       : null
 
@@ -120,9 +139,17 @@ export class DesktopConfigStore {
 
   private loadFromDisk(): DesktopConfig {
     if (!existsSync(this.configPath)) {
+      const stat = lstatSync(this.configPath, { throwIfNoEntry: false })
+      if (stat?.isSymbolicLink()) {
+        throw new Error(`Refusing symbolic link at desktop config path: ${this.configPath}`)
+      }
       const initial = sanitizeConfig(null, this.defaultLocalNodePort)
       writePrivateJsonAtomic(this.configPath, initial)
       return initial
+    }
+    const stat = lstatSync(this.configPath)
+    if (stat.isSymbolicLink() || !stat.isFile()) {
+      throw new Error(`Refusing symbolic link or non-file at desktop config path: ${this.configPath}`)
     }
     try {
       const parsed = JSON.parse(readFileSync(this.configPath, 'utf8')) as unknown
