@@ -1,0 +1,11 @@
+[package]
+name = "xpscapes-node"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Pillar 5 — Embeddable & standalone pure-Rust xpscapes-node@1 HTTP/1.1 server (health, info, catalog, curated venues, ciphertext-only vault CAS)"
+publish = false
+
+[dependencies]
+xpscapes-core = { path = "../xpscapes-core" }
+xpscapes-protocol = { path = "../xpscapes-protocol" }

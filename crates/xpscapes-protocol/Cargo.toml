@@ -1,0 +1,10 @@
+[package]
+name = "xpscapes-protocol"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Pillar 1 — Offline cryptographic verification & protocol core for XP Scapes (csexp1, SSHSIG, ML-DSA, SLH-DSA, KeyLog v2, tree1, scope, curated venues, PQ vault envelopes)"
+publish = false
+
+# 100% pure Rust std — zero external dependencies.
+[dependencies]

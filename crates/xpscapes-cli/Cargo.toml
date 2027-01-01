@@ -1,0 +1,18 @@
+[package]
+name = "xpscapes-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Pillar CLI (`xpscapes-rs`) — Pure-Rust offline verifier, Scape inspector, headless viewer benchmark harness, local Vault status, and xpscapes-node@1 server"
+publish = false
+
+[[bin]]
+name = "xpscapes-rs"
+path = "src/main.rs"
+
+[dependencies]
+xpscapes-core = { path = "../xpscapes-core" }
+xpscapes-node = { path = "../xpscapes-node" }
+xpscapes-protocol = { path = "../xpscapes-protocol" }
+xpscapes-vault = { path = "../xpscapes-vault" }
+xpscapes-viewer = { path = "../xpscapes-viewer" }

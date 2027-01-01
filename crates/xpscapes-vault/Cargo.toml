@@ -1,0 +1,10 @@
+[package]
+name = "xpscapes-vault"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Pillar 4 — Local-first identity verification, contacts, curated venue subscriptions, and encrypted Scape index with atomic 0600 persistence"
+publish = false
+
+[dependencies]
+xpscapes-protocol = { path = "../xpscapes-protocol" }

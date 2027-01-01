@@ -1,0 +1,10 @@
+[package]
+name = "xpscapes-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Pillar 3a — Pure-Rust Pal Lisp v2 parser & evaluator, Scape header/inventory reader, and bit-exact .scape archive codec"
+publish = false
+
+[dependencies]
+xpscapes-protocol = { path = "../xpscapes-protocol" }
