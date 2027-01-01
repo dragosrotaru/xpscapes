@@ -7,6 +7,9 @@ import type { OperatorService } from '../../operator/_services/operator-service.
 import { PROMPT_ID_RE, PROMPT_LIST_LIMIT, verifySignedPromptStatement } from '../_domain/prompt.ts'
 import type { PromptsRepo, StoredPrompt } from '../_repo/prompts-repo.ts'
 
+const MAX_LIST_RESPONSE_BYTES = 2 * 1024 * 1024
+const LIST_RESPONSE_FRAME_RESERVE = 2048
+
 function pageLimit(params: URLSearchParams, fallback: number, max: number): number {
   const value = params.get('limit')
   if (value === null) return fallback
@@ -24,6 +27,7 @@ function pageLimit(params: URLSearchParams, fallback: number, max: number): numb
 function matchesQuery(stored: StoredPrompt, needle: string): boolean {
   if (stored.record.title?.toLowerCase().includes(needle)) return true
   if (stored.record.text.toLowerCase().includes(needle)) return true
+  if (stored.prompt.toLowerCase().includes(needle)) return true
   if (stored.id.toLowerCase().includes(needle)) return true
   if (stored.record.tags?.some((tag) => tag.toLowerCase().includes(needle))) return true
   return false
@@ -68,14 +72,23 @@ export class PromptsService {
     let total = 0
     for (const stored of this.repo.list()) {
       if (stored.record.visibility !== 'venue') continue
-      if (this.operator?.isTombstoned('prompt', stored.id)) continue
+      if (this.operator?.isTombstoned('prompt', stored.prompt)) continue
       total += 1
     }
     return total
   }
 
-  list(params: URLSearchParams): { readonly prompts: StoredPrompt[]; readonly total: number } {
+  list(params: URLSearchParams): {
+    readonly prompts: StoredPrompt[]
+    readonly total: number
+    readonly nextCursor: string | null
+  } {
     const limit = pageLimit(params, 50, PROMPT_LIST_LIMIT)
+
+    const cursorParam = params.get('cursor')
+    if (params.getAll('cursor').length > 1 || (cursorParam !== null && !PROMPT_ID_RE.test(cursorParam))) {
+      throw new HttpError(400, 'Invalid prompt cursor.')
+    }
 
     const tagParam = params.get('tag')
     if (params.getAll('tag').length > 1 || (tagParam !== null && !PKG_TAG_RE.test(tagParam))) {
@@ -97,22 +110,40 @@ export class PromptsService {
     for (const stored of this.repo.list()) {
       // Defense-in-depth: never expose non-venue prompts publicly.
       if (stored.record.visibility !== 'venue') continue
-      if (this.operator?.isTombstoned('prompt', stored.id)) continue
+      if (this.operator?.isTombstoned('prompt', stored.prompt)) continue
       if (tagParam !== null && !stored.record.tags?.includes(tagParam)) continue
       if (authorParam !== null && stored.record.author !== authorParam) continue
       if (needle.length > 0 && !matchesQuery(stored, needle)) continue
       matched.push(stored)
     }
 
-    matched.sort((a, b) => {
-      const timeCmp = b.record.issued.localeCompare(a.record.issued)
-      if (timeCmp !== 0) return timeCmp
-      return a.id < b.id ? -1 : a.id > b.id ? 1 : 0
-    })
+    matched.sort((a, b) => (a.prompt < b.prompt ? -1 : a.prompt > b.prompt ? 1 : 0))
 
+    const afterCursor = cursorParam !== null ? matched.filter((p) => p.prompt > cursorParam) : matched
+
+    const prompts: StoredPrompt[] = []
+    let approxBytes = LIST_RESPONSE_FRAME_RESERVE
+    let truncated = false
+
+    for (const stored of afterCursor) {
+      if (prompts.length >= limit) {
+        truncated = true
+        break
+      }
+      const itemBytes = Buffer.byteLength(JSON.stringify(stored, null, 2), 'utf8') + 8
+      if (prompts.length > 0 && approxBytes + itemBytes > MAX_LIST_RESPONSE_BYTES) {
+        truncated = true
+        break
+      }
+      prompts.push(stored)
+      approxBytes += itemBytes
+    }
+
+    const nextCursor = truncated && prompts.length > 0 ? prompts.at(-1)!.prompt : null
     return {
-      prompts: matched.slice(0, limit),
+      prompts,
       total: matched.length,
+      nextCursor,
     }
   }
 
@@ -126,28 +157,40 @@ export class PromptsService {
     return stored
   }
 
-  async publish(raw: unknown, now = new Date()): Promise<StoredPrompt> {
+  async deletePrompt(promptId: string): Promise<boolean> {
+    if (!PROMPT_ID_RE.test(promptId)) {
+      throw new HttpError(400, 'Prompt ID must be formatted as prompt1:<64 hex>.')
+    }
+    return this.withPromptLock(promptId, async () => this.repo.delete(promptId))
+  }
+
+  async publish(raw: unknown, now = new Date()): Promise<{ status: 200 | 201; prompt: StoredPrompt }> {
     // STRICT VERIFY-BEFORE-PARSE + visibility === 'venue' gate BEFORE acquiring any write lock!
     const verified = await verifySignedPromptStatement(raw, {
       verifyAuthor: (person) => this.identities.verifyStored(person),
+      requireHardware: this.identities.requireHardware,
       now,
     })
 
-    this.operator?.assertNotTombstoned('prompt', verified.id)
+    this.operator?.assertNotTombstoned('prompt', verified.prompt)
 
-    return this.withPromptLock(verified.id, async () => {
+    return this.withPromptLock(verified.prompt, async () => {
+      // Re-check tombstone inside lock to eliminate tombstone-vs-publish races.
+      this.operator?.assertNotTombstoned('prompt', verified.prompt)
       this.grants?.assertWriteAllowed({ person: verified.record.author, surface: 'public', now })
-      const existing = this.repo.get(verified.id)
-      if (existing) return existing
+      const existing = this.repo.get(verified.prompt)
+      if (existing) {
+        return { status: 200, prompt: existing }
+      }
       const stored: StoredPrompt = {
         id: verified.id,
-        statementId: verified.statementId,
+        prompt: verified.prompt,
         record: verified.record,
         statement: verified.statement,
         savedAt: now.toISOString(),
       }
       this.repo.save(stored)
-      return stored
+      return { status: 201, prompt: stored }
     })
   }
 }

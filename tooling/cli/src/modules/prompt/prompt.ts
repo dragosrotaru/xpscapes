@@ -4,6 +4,7 @@ import {
   PROMPT_NAMESPACE,
   derivePromptId,
   encodePromptBody,
+  recordId,
   type PromptRecord,
   type SignedPromptStatement,
 } from '../../deps.ts'
@@ -15,10 +16,12 @@ import { readArgs, wholeNumber } from '../shared/args.ts'
 import { toBase64 } from '../shared/_domain/bytes.ts'
 import type { Command, Env } from '../shared/_domain/env.ts'
 import { EXIT, Failure, reason, wrongUse } from '../shared/_domain/failure.ts'
-import { jsonText, privateDir, writeWhole } from '../shared/_services/files.ts'
+import { jsonText, privateDir, writeNew, writeWhole } from '../shared/_services/files.ts'
 import { report } from '../shared/_services/io.ts'
 import { formatPromptCreatedLines, formatPromptListLines, parseVisibilityArg } from './_domain/prompt.ts'
 import { listNodePrompts, publishSignedPrompt } from './_services/node-api.ts'
+
+const PERSON_ID_RE = /^keylog1:[0-9a-f]{64}$/
 
 const USAGE = `xpscapes prompt <subcommand> [options]
 
@@ -100,7 +103,7 @@ async function runCreate(argv: readonly string[], env: Env): Promise<number> {
     throw wrongUse(reason(error))
   }
 
-  const id = await derivePromptId(recordBytes)
+  const [promptId, stmtId] = await Promise.all([derivePromptId(recordBytes), recordId('stmt1', recordBytes)])
   const signature = await signChecked(env.signer, key, PROMPT_NAMESPACE, recordBytes)
   const statement: SignedPromptStatement = {
     recordBytesBase64: toBase64(recordBytes),
@@ -114,12 +117,13 @@ async function runCreate(argv: readonly string[], env: Env): Promise<number> {
   let outPath: string | undefined
   if (outArg !== undefined) {
     outPath = resolve(env.cwd, outArg)
-    writeWhole(outPath, jsonText({ id, record, statement }), 0o600)
+    // P1-8: Use writeNew (O_CREAT | O_EXCL) so --out never silently overwrites or follows symlinks!
+    writeNew(outPath, jsonText({ id: stmtId, prompt: promptId, record, statement }), 0o600)
   } else if (visibility !== 'venue') {
     const promptsDir = join(env.home, 'prompts')
     privateDir(promptsDir)
-    outPath = join(promptsDir, `${id.slice('prompt1:'.length)}.json`)
-    writeWhole(outPath, jsonText({ id, record, statement }), 0o600)
+    outPath = join(promptsDir, `${promptId.slice('prompt1:'.length)}.json`)
+    writeWhole(outPath, jsonText({ id: stmtId, prompt: promptId, record, statement }), 0o600)
   }
 
   let publishedNode: string | undefined
@@ -127,24 +131,24 @@ async function runCreate(argv: readonly string[], env: Env): Promise<number> {
     publishedNode = await resolveNodeOrigin(nodeArg, env)
     await publishSignedPrompt(publishedNode, identity, statement, env)
   } else if (visibility === 'venue' && outPath === undefined) {
-    // No --node and no --out: save locally in private home prompts folder
     const promptsDir = join(env.home, 'prompts')
     privateDir(promptsDir)
-    outPath = join(promptsDir, `${id.slice('prompt1:'.length)}.json`)
-    writeWhole(outPath, jsonText({ id, record, statement }), 0o600)
+    outPath = join(promptsDir, `${promptId.slice('prompt1:'.length)}.json`)
+    writeWhole(outPath, jsonText({ id: stmtId, prompt: promptId, record, statement }), 0o600)
   }
 
   report(
     env.io,
     args.flag('json'),
     {
-      id,
+      id: stmtId,
+      prompt: promptId,
       record,
       statement,
       ...(outPath ? { outPath } : {}),
       ...(publishedNode ? { node: publishedNode } : {}),
     },
-    formatPromptCreatedLines({ id, record, outPath, nodeOrigin: publishedNode }),
+    formatPromptCreatedLines({ id: stmtId, prompt: promptId, record, outPath, nodeOrigin: publishedNode }),
   )
   return EXIT.ok
 }
@@ -163,12 +167,20 @@ async function runList(argv: readonly string[], env: Env): Promise<number> {
   if (tag !== undefined && !PKG_TAG_RE.test(tag)) {
     throw wrongUse(`Invalid --tag value "${tag}".`)
   }
+  const author = args.text('author')
+  if (author !== undefined && !PERSON_ID_RE.test(author)) {
+    throw wrongUse(`Invalid --author value "${author}". Expected keylog1:<64 hex>.`)
+  }
+  const q = args.text('q')
+  if (q !== undefined && q.length > 120) {
+    throw wrongUse('Query --q must be at most 120 characters.')
+  }
   const limit = wholeNumber(args.text('limit'), 'limit', 1, 100)
   const origin = await resolveNodeOrigin(args.text('node'), env)
   const prompts = await listNodePrompts(origin, env, {
     tag,
-    author: args.text('author'),
-    q: args.text('q'),
+    author,
+    q,
     limit,
   })
 

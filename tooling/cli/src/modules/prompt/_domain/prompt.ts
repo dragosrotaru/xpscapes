@@ -8,7 +8,7 @@ import { wrongUse } from '../../shared/_domain/failure.ts'
 
 export type VerifiedNodePrompt = {
   readonly id: string
-  readonly statementId?: string
+  readonly prompt: string
   readonly record: PromptRecord
   readonly statement: SignedPromptStatement
   readonly savedAt: string
@@ -24,18 +24,20 @@ export function parseVisibilityArg(raw: string | undefined): PromptVisibility {
 
 export function formatPromptCreatedLines(options: {
   readonly id: string
+  readonly prompt: string
   readonly record: PromptRecord
   readonly outPath?: string
   readonly nodeOrigin?: string
 }): string[] {
   const lines = [
-    `Signed prompt ${options.id} (visibility: ${options.record.visibility}).`,
-    ...(options.record.title ? [`  Title:   ${options.record.title}`] : []),
-    `  Author:  ${options.record.author}`,
-    ...(options.record.tags?.length ? [`  Tags:    ${options.record.tags.join(', ')}`] : []),
-    ...(options.record.skills?.length ? [`  Skills:  ${options.record.skills.join(', ')}`] : []),
-    ...(options.outPath ? [`  Saved:   ${options.outPath}`] : []),
-    ...(options.nodeOrigin ? [`  Node:    ${options.nodeOrigin}`] : []),
+    `Signed prompt ${options.prompt} (visibility: ${options.record.visibility}).`,
+    ...(options.record.title ? [`  Title:     ${options.record.title}`] : []),
+    `  Statement: ${options.id}`,
+    `  Author:    ${options.record.author}`,
+    ...(options.record.tags?.length ? [`  Tags:      ${options.record.tags.join(', ')}`] : []),
+    ...(options.record.skills?.length ? [`  Skills:    ${options.record.skills.join(', ')}`] : []),
+    ...(options.outPath ? [`  Saved:     ${options.outPath}`] : []),
+    ...(options.nodeOrigin ? [`  Node:      ${options.nodeOrigin}`] : []),
   ]
   return lines
 }
@@ -49,7 +51,7 @@ export function formatPromptListLines(origin: string, prompts: readonly Verified
     const title = item.record.title ?? '(untitled)'
     const tags = item.record.tags?.length ? ` [${item.record.tags.join(', ')}]` : ''
     const preview = item.record.text.replace(/\s+/g, ' ').slice(0, 96) + (item.record.text.length > 96 ? '…' : '')
-    lines.push(`  ${item.id}  ${title}${tags}`)
+    lines.push(`  ${item.prompt}  ${title}${tags}`)
     lines.push(`    Author: ${item.record.author}`)
     lines.push(`    Text:   ${preview}`)
   }

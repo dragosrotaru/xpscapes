@@ -4,7 +4,7 @@ import { PERSON_ID_RE } from '../../identities/_domain/identity.ts'
 import type { IdentitiesService } from '../../identities/_services/identities-service.ts'
 import type { OperatorService } from '../../operator/_services/operator-service.ts'
 import {
-  decodePackageRecord,
+  assertPackageContinuity,
   isPackageExpired,
   isPackageKind,
   MAX_PACKAGE_HISTORY,
@@ -12,13 +12,17 @@ import {
   PACKAGE_LIST_LIMIT,
   PKG_ID_RE,
   PKG_TAG_RE,
-  verifySignedPackageStatement,
+  verifySignedPackageEnvelope,
 } from '../_domain/package.ts'
 import type { PackagesRepo, StoredPackage, StoredPackageIssue } from '../_repo/packages-repo.ts'
 
 export type PackageView = StoredPackageIssue & {
+  readonly package: string
   readonly historyCount: number
 }
+
+const MAX_LIST_RESPONSE_BYTES = 2 * 1024 * 1024
+const LIST_RESPONSE_FRAME_RESERVE = 2048
 
 function pageNumber(params: URLSearchParams, key: string, fallback: number, min: number, max: number): number {
   const value = params.get(key)
@@ -50,7 +54,14 @@ function storedHistory(stored: StoredPackage): readonly StoredPackageIssue[] {
 function toView(stored: StoredPackage): PackageView {
   const chain = storedHistory(stored)
   const { history: _history, ...tip } = stored
-  return { ...tip, historyCount: chain.length }
+  return {
+    id: tip.id,
+    package: tip.record.package,
+    record: tip.record,
+    statement: tip.statement,
+    savedAt: tip.savedAt,
+    historyCount: chain.length,
+  }
 }
 
 function matchesQuery(stored: StoredPackage, needle: string): boolean {
@@ -109,8 +120,16 @@ export class PackagesService {
     return total
   }
 
-  list(params: URLSearchParams, now = new Date()): { readonly packages: PackageView[]; readonly total: number } {
+  list(
+    params: URLSearchParams,
+    now = new Date(),
+  ): { readonly packages: PackageView[]; readonly total: number; readonly nextCursor: string | null } {
     const limit = pageNumber(params, 'limit', 50, 1, PACKAGE_LIST_LIMIT)
+
+    const cursorParam = params.get('cursor')
+    if (params.getAll('cursor').length > 1 || (cursorParam !== null && !PKG_ID_RE.test(cursorParam))) {
+      throw new HttpError(400, 'Invalid package cursor.')
+    }
 
     const kindParam = params.get('kind')
     if (params.getAll('kind').length > 1 || (kindParam !== null && !isPackageKind(kindParam))) {
@@ -144,15 +163,34 @@ export class PackagesService {
       matched.push(stored)
     }
 
-    matched.sort((a, b) => {
-      const timeCmp = b.record.issued.localeCompare(a.record.issued)
-      if (timeCmp !== 0) return timeCmp
-      return a.record.package < b.record.package ? -1 : a.record.package > b.record.package ? 1 : 0
-    })
+    matched.sort((a, b) => (a.record.package < b.record.package ? -1 : a.record.package > b.record.package ? 1 : 0))
 
+    const afterCursor = cursorParam !== null ? matched.filter((p) => p.record.package > cursorParam) : matched
+
+    const packages: PackageView[] = []
+    let approxBytes = LIST_RESPONSE_FRAME_RESERVE
+    let truncated = false
+
+    for (const stored of afterCursor) {
+      if (packages.length >= limit) {
+        truncated = true
+        break
+      }
+      const view = toView(stored)
+      const itemBytes = Buffer.byteLength(JSON.stringify(view, null, 2), 'utf8') + 8
+      if (packages.length > 0 && approxBytes + itemBytes > MAX_LIST_RESPONSE_BYTES) {
+        truncated = true
+        break
+      }
+      packages.push(view)
+      approxBytes += itemBytes
+    }
+
+    const nextCursor = truncated && packages.length > 0 ? packages.at(-1)!.package : null
     return {
-      packages: matched.slice(0, limit).map(toView),
+      packages,
       total: matched.length,
+      nextCursor,
     }
   }
 
@@ -181,12 +219,7 @@ export class PackagesService {
     if (cursor >= chain.length) {
       throw new HttpError(400, 'The cursor is past the last package issue.')
     }
-    const issues = chain.slice(cursor, cursor + limit).map(({ id, record, statement, savedAt }) => ({
-      id,
-      record,
-      statement,
-      savedAt,
-    }))
+    const issues = chain.slice(cursor, cursor + limit).map(({ id, statement }) => ({ id, statement }))
     const end = cursor + issues.length
     const page = {
       package: pkgId,
@@ -195,53 +228,47 @@ export class PackagesService {
       history: issues,
       nextCursor: end < chain.length ? end : null,
     }
-    if (Buffer.byteLength(JSON.stringify(page, null, 2) + '\n') > 2 * 1024 * 1024) {
+    if (Buffer.byteLength(JSON.stringify(page, null, 2) + '\n') > MAX_LIST_RESPONSE_BYTES) {
       throw new HttpError(413, 'Request fewer package issues.')
     }
     return page
   }
 
-  async publish(raw: unknown, now = new Date()): Promise<PackageView> {
-    // STRICT VERIFY-BEFORE-PARSE pass with previousPackage: null BEFORE acquiring any write lock!
-    const obj = raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : null
-    if (!obj || typeof obj.recordBytesBase64 !== 'string') {
-      throw new HttpError(400, 'Expected package statement object with recordBytesBase64 and signer.')
+  async deletePackage(pkgId: string): Promise<boolean> {
+    if (!PKG_ID_RE.test(pkgId)) {
+      throw new HttpError(400, 'Package ID must be formatted as pkg1:<64 hex>.')
     }
+    return this.withPackageLock(pkgId, async () => this.repo.delete(pkgId))
+  }
 
-    let pkgId: string
-    try {
-      const pre = await verifySignedPackageStatement(raw, {
-        previousPackage: null,
-        verifyAuthor: (person) => this.identities.verifyStored(person),
-        now,
-      })
-      pkgId = pre.record.package
-    } catch (error) {
-      if (error instanceof HttpError && error.status === 409) {
-        // Signature, keylog, hardware device, and csexp1 record already verified; only seq > 0 needs existing state.
-        const rawBytes = Buffer.from(obj.recordBytesBase64.replace(/\s+/g, ''), 'base64')
-        pkgId = (await decodePackageRecord(rawBytes, now)).package
-      } else {
-        throw error
-      }
-    }
+  async publish(raw: unknown, now = new Date()): Promise<PackageView> {
+    // STRICT VERIFY-BEFORE-PARSE ONCE BEFORE acquiring any write lock!
+    const verified = await verifySignedPackageEnvelope(raw, {
+      verifyAuthor: (person) => this.identities.verifyStored(person),
+      requireHardware: this.identities.requireHardware,
+      now,
+    })
+    const pkgId = verified.record.package
 
     this.operator?.assertNotTombstoned('package', pkgId)
 
     return this.withPackageLock(pkgId, async () => {
+      // Re-check tombstone inside lock to eliminate tombstone-vs-publish races.
+      this.operator?.assertNotTombstoned('package', pkgId)
       const existing = this.repo.get(pkgId)
-      const verified = await verifySignedPackageStatement(raw, {
-        previousPackage: existing
+      assertPackageContinuity(
+        verified.record,
+        existing
           ? {
               id: existing.id,
               package: existing.record.package,
               sequence: existing.record.sequence,
               author: existing.record.author,
+              name: existing.record.manifest.name,
+              kind: existing.record.manifest.kind,
             }
           : null,
-        verifyAuthor: (person) => this.identities.verifyStored(person),
-        now,
-      })
+      )
       this.grants?.assertWriteAllowed({ person: verified.record.author, surface: 'public', now })
 
       const issue: StoredPackageIssue = {

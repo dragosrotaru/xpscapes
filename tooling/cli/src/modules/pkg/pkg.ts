@@ -1,11 +1,12 @@
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, statSync } from 'node:fs'
+import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import {
   LOCKFILE_FILENAME,
   LOCK_FORMAT,
   PKG_MANIFEST_FILENAME,
   PKG_NAMESPACE,
+  VENUE_ID_RE,
   applyLockUpdatePlan,
   collectAttributions,
   encodePackageRecord,
@@ -13,6 +14,7 @@ import {
   parseSemverRange,
   planLockUpdate,
   readLockfileFromDir,
+  readPackageManifestBytes,
   readPackageManifestFile,
   treeId,
   validatePackageDirectory,
@@ -31,7 +33,7 @@ import { readArgs } from '../shared/args.ts'
 import { toBase64 } from '../shared/_domain/bytes.ts'
 import type { Command, Env } from '../shared/_domain/env.ts'
 import { EXIT, Failure, reason, wrongUse } from '../shared/_domain/failure.ts'
-import { readLimited, writeNew } from '../shared/_services/files.ts'
+import { writeNew } from '../shared/_services/files.ts'
 import { report } from '../shared/_services/io.ts'
 import {
   buildScaffold,
@@ -49,6 +51,7 @@ import {
   resolveNodeOrigin,
   resolvePackageRefOnNode,
   searchNodePackages,
+  type KeyLogCache,
 } from './_services/node-api.ts'
 
 const USAGE = `xpscapes pkg <subcommand> [options]
@@ -78,7 +81,7 @@ const SEARCH_USAGE = `xpscapes pkg search <query> [--kind <kind>] [--node <url>]
 
 Searches signed packages and active curated Venues on a node.`
 
-const ADD_USAGE = `xpscapes pkg add <ref> [--range <semver-range>] [--node <url>] [--dir <project-dir>] [--json]
+const ADD_USAGE = `xpscapes pkg add <ref> [--range <semver-range>] [--venue <venue1:...>] [--allow-major] [--node <url>] [--dir <project-dir>] [--json]
 
 Resolves <ref> (@channel/slug, keylog1:<hex>/slug, or pkg1:<hex>) and pins its exact
 cryptographic digests into xpscapes.lock.json without running any install scripts.`
@@ -98,23 +101,90 @@ Validates [dir], computes its deterministic tree1 digest, signs once with your h
 (xpscapes-pkg@1), and publishes to POST /api/v1/packages on the node.`
 
 const MAX_TREE_FILE_BYTES = 32 * 1024 * 1024
+const TREE_READ_CHUNK_BYTES = 64 * 1024
 
-async function computeValidatedTreeId(dir: string, files: readonly string[]): Promise<string> {
+/**
+ * Single-fd `O_NOFOLLOW | O_NONBLOCK` computation of `tree1:` AND exact `PackageManifest` parsed from
+ * the identical bytes hashed into `tree1:` (eliminates TOCTOU between validate, stat, read, and sign).
+ */
+async function computeValidatedTreeAndManifest(
+  dir: string,
+  files: readonly string[],
+): Promise<{ readonly tree: string; readonly manifest: PackageManifest }> {
   const entries: TreeEntry[] = []
+  let manifest: PackageManifest | undefined
+
   for (const relPath of files) {
     const fullPath = join(dir, ...relPath.split('/'))
-    const bytes = readLimited(fullPath, MAX_TREE_FILE_BYTES, `package file ${relPath}`)
-    const st = statSync(fullPath)
-    const mode = (st.mode & 0o100) !== 0 ? '100755' : '100644'
-    const digest = createHash('sha256').update(bytes).digest()
-    entries.push({
-      path: Buffer.from(relPath, 'utf8'),
-      mode,
-      size: bytes.byteLength,
-      sha256: digest,
-    })
+    let fd: number
+    try {
+      fd = openSync(fullPath, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code
+      if (code === 'ELOOP') throw new Failure(`Refusing symlink inside package directory: ${relPath}`)
+      throw new Failure(`Could not open package file ${relPath}: ${reason(error)}`)
+    }
+
+    try {
+      const first = fstatSync(fd, { bigint: true })
+      if (!first.isFile()) {
+        throw new Failure(`Refusing non-regular file inside package directory: ${relPath}`)
+      }
+      if (first.size > BigInt(MAX_TREE_FILE_BYTES)) {
+        throw new Failure(`Package file ${relPath} exceeds ${MAX_TREE_FILE_BYTES} bytes.`)
+      }
+      const expectedSize = Number(first.size)
+      const hash = createHash('sha256')
+      const manifestChunks: Buffer[] | null = relPath === PKG_MANIFEST_FILENAME ? [] : null
+      const buf = Buffer.alloc(Math.min(TREE_READ_CHUNK_BYTES, Math.max(1, expectedSize)))
+      let total = 0
+      for (;;) {
+        const read = readSync(fd, buf, 0, buf.length, total)
+        if (read === 0) break
+        total += read
+        if (total > MAX_TREE_FILE_BYTES || total > expectedSize) {
+          throw new Failure(`Package file ${relPath} changed size while being hashed.`)
+        }
+        const slice = buf.subarray(0, read)
+        hash.update(slice)
+        if (manifestChunks !== null) manifestChunks.push(Buffer.from(slice))
+      }
+      const second = fstatSync(fd, { bigint: true })
+      if (
+        second.dev !== first.dev ||
+        second.ino !== first.ino ||
+        second.size !== first.size ||
+        second.size !== BigInt(total) ||
+        second.mtimeNs !== first.mtimeNs ||
+        second.ctimeNs !== first.ctimeNs
+      ) {
+        throw new Failure(`Package file ${relPath} changed while being hashed.`)
+      }
+
+      if (manifestChunks !== null) {
+        try {
+          manifest = readPackageManifestBytes(Buffer.concat(manifestChunks, total))
+        } catch (error) {
+          throw new Failure(`Invalid ${PKG_MANIFEST_FILENAME}: ${reason(error)}`)
+        }
+      }
+
+      const mode = (first.mode & 0o100n) !== 0n ? '100755' : '100644'
+      entries.push({
+        path: Buffer.from(relPath, 'utf8'),
+        mode,
+        size: total,
+        sha256: hash.digest(),
+      })
+    } finally {
+      closeSync(fd)
+    }
   }
-  return treeId(entries)
+
+  if (!manifest) {
+    throw new Failure(`Missing ${PKG_MANIFEST_FILENAME} in validated package files.`)
+  }
+  return { tree: await treeId(entries), manifest }
 }
 
 async function runInit(argv: readonly string[], env: Env): Promise<number> {
@@ -138,10 +208,24 @@ async function runInit(argv: readonly string[], env: Env): Promise<number> {
   if (!name) throw wrongUse(`Missing required --name <slug>.\n${INIT_USAGE}`)
 
   const targetDir = args.positionals[0] ? resolve(env.cwd, args.positionals[0]) : env.cwd
-  mkdirSync(targetDir, { recursive: true })
+  // P1-5: Check targetDir with lstat BEFORE mkdirSync or writing files to reject symlinks / non-directories!
+  const existingDirStat = lstatSync(targetDir, { throwIfNoEntry: false })
+  if (existingDirStat) {
+    if (existingDirStat.isSymbolicLink() || !existingDirStat.isDirectory()) {
+      throw new Failure(`Refusing symlink or non-directory package path: ${targetDir}`)
+    }
+  } else {
+    mkdirSync(targetDir, { recursive: true })
+  }
+  const verifiedDirStat = lstatSync(targetDir)
+  if (verifiedDirStat.isSymbolicLink() || !verifiedDirStat.isDirectory()) {
+    throw new Failure(`Refusing symlink or non-directory package path: ${targetDir}`)
+  }
+
   const manifestPath = join(targetDir, PKG_MANIFEST_FILENAME)
-  if (existsSync(manifestPath)) {
-    throw new Failure(`${manifestPath} already exists. Choose a new folder or remove the existing manifest.`)
+  const manifestStat = lstatSync(manifestPath, { throwIfNoEntry: false })
+  if (manifestStat) {
+    throw new Failure(`${manifestPath} already exists. Choose a new folder or remove the existing file.`)
   }
 
   let defaultAuthor = args.text('author')
@@ -166,7 +250,12 @@ async function runInit(argv: readonly string[], env: Env): Promise<number> {
   })
 
   const starterFullPath = join(targetDir, scaffold.starterFile.path)
-  if (!existsSync(starterFullPath)) {
+  const starterStat = lstatSync(starterFullPath, { throwIfNoEntry: false })
+  if (starterStat) {
+    if (starterStat.isSymbolicLink() || !starterStat.isFile()) {
+      throw new Failure(`Refusing symlink or non-regular file at ${starterFullPath}.`)
+    }
+  } else {
     writeNew(starterFullPath, scaffold.starterFile.content, 0o644)
   }
   await writePackageManifestFile(targetDir, scaffold.manifest)
@@ -236,6 +325,8 @@ async function runAdd(argv: readonly string[], env: Env): Promise<number> {
     ADD_USAGE,
     {
       range: { type: 'string' },
+      venue: { type: 'string' },
+      'allow-major': { type: 'boolean' },
       node: { type: 'string' },
       dir: { type: 'string' },
     },
@@ -257,14 +348,23 @@ async function runAdd(argv: readonly string[], env: Env): Promise<number> {
       throw wrongUse(reason(error))
     }
   }
+  const venueId = args.text('venue')
+  if (venueId !== undefined && !VENUE_ID_RE.test(venueId)) {
+    throw wrongUse(`Invalid --venue ID "${venueId}". Expected venue1:<64 hex>.`)
+  }
+  const allowMajor = args.flag('allow-major')
 
   const projectDir = args.text('dir') ? resolve(env.cwd, args.text('dir')!) : env.cwd
-  mkdirSync(projectDir, { recursive: true })
+  const dirStat = lstatSync(projectDir, { throwIfNoEntry: false })
+  if (dirStat && (dirStat.isSymbolicLink() || !dirStat.isDirectory())) {
+    throw new Failure(`Refusing symlink or non-directory project path: ${projectDir}`)
+  }
+  if (!dirStat) mkdirSync(projectDir, { recursive: true })
   const origin = await resolveNodeOrigin(args.text('node'), env)
 
   let currentLock: Lockfile = { format: LOCK_FORMAT, channels: {}, packages: [] }
   const lockPath = join(projectDir, LOCKFILE_FILENAME)
-  if (existsSync(lockPath)) {
+  if (lstatSync(lockPath, { throwIfNoEntry: false })) {
     try {
       currentLock = await readLockfileFromDir(projectDir)
     } catch (error) {
@@ -272,7 +372,7 @@ async function runAdd(argv: readonly string[], env: Env): Promise<number> {
     }
   }
 
-  const resolved = await resolvePackageRefOnNode(origin, ref, env, currentLock)
+  const resolved = await resolvePackageRefOnNode(origin, ref, env, { lock: currentLock, venueId })
 
   const channels: Record<string, LockChannel> = { ...currentLock.channels }
   if (resolved.channelBinding) {
@@ -296,7 +396,13 @@ async function runAdd(argv: readonly string[], env: Env): Promise<number> {
     )
   }
 
-  const nextLock = applyLockUpdatePlan(lockWithChannel, plan, { allowMajor: true })
+  // P1-7: Never silently apply a breaking major jump when re-running `pkg add` on an already-locked ref!
+  let nextLock: Lockfile
+  try {
+    nextLock = applyLockUpdatePlan(lockWithChannel, plan, { allowMajor })
+  } catch (error) {
+    throw new Failure(`${reason(error)} Pass --allow-major to explicitly approve a major version upgrade.`)
+  }
   await writeLockfileToDir(projectDir, nextLock)
 
   const rollup = collectAttributions(null, nextLock)
@@ -353,9 +459,10 @@ async function runUpdate(argv: readonly string[], env: Env): Promise<number> {
   }
 
   const origin = await resolveNodeOrigin(args.text('node'), env)
+  const logCache: KeyLogCache = new Map()
   const candidates: LockUpdateCandidate[] = []
   for (const current of lock.packages) {
-    const resolved = await resolvePackageRefOnNode(origin, current.ref, env, lock)
+    const resolved = await resolvePackageRefOnNode(origin, current.ref, env, { lock, logCache })
     candidates.push(resolved.entry)
   }
 
@@ -451,7 +558,6 @@ async function runPublish(argv: readonly string[], env: Env): Promise<number> {
   if (!validation.ok || !validation.manifest) {
     throw new Failure(formatValidationLines(targetDir, validation).join('\n'))
   }
-  const manifest = validation.manifest
 
   const identity = await loadIdentity(env.home)
   const key = humanKey(identity)
@@ -461,6 +567,9 @@ async function runPublish(argv: readonly string[], env: Env): Promise<number> {
   const refusal = env.signer.refusal?.(key)
   if (refusal) throw new Failure(refusal)
 
+  // P1-4: Single-fd O_NOFOLLOW tree1 computation + parse manifest from the exact bytes hashed into tree1!
+  const { tree, manifest } = await computeValidatedTreeAndManifest(targetDir, validation.files)
+
   if (manifest.attribution.person !== undefined && manifest.attribution.person !== identity.config.person) {
     throw new Failure(
       `manifest.attribution.person (${manifest.attribution.person}) does not match your identity (${identity.config.person}).`,
@@ -468,7 +577,6 @@ async function runPublish(argv: readonly string[], env: Env): Promise<number> {
   }
 
   const origin = await resolveNodeOrigin(args.text('node'), env)
-  const tree = await computeValidatedTreeId(targetDir, validation.files)
 
   // Ensure author's keylog is registered and check prior sequence for this slug
   await ensureIdentityOnNode(origin, identity, env)
@@ -483,7 +591,7 @@ async function runPublish(argv: readonly string[], env: Env): Promise<number> {
   const recordBytes = encodePackageRecord({
     v: 1,
     kind: 'package',
-    package: existing ? existing.record.package : null,
+    package: existing ? existing.package : null,
     sequence: existing ? existing.record.sequence + 1 : 0,
     previous: existing ? existing.id : null,
     author: identity.config.person,
@@ -512,7 +620,7 @@ async function runPublish(argv: readonly string[], env: Env): Promise<number> {
     args.flag('json'),
     {
       node: origin,
-      package: published.record.package,
+      package: published.package,
       id: published.id,
       sequence: published.record.sequence,
       version: published.record.manifest.version,
@@ -521,7 +629,7 @@ async function runPublish(argv: readonly string[], env: Env): Promise<number> {
     },
     [
       `Published ${published.record.manifest.name}@${published.record.manifest.version} (${published.record.manifest.kind}) to ${origin}.`,
-      `  Package:  ${published.record.package}`,
+      `  Package:  ${published.package}`,
       `  Release:  ${published.id} (sequence ${published.record.sequence})`,
       `  Tree:     ${published.record.tree}`,
       `  License:  ${published.record.manifest.license}`,

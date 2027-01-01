@@ -9,6 +9,7 @@ import {
 } from '@xpscapes/protocol/prompt'
 import { recordId } from '@xpscapes/protocol/record'
 import { readPublicKey, verifySignature, XPSCAPES_APPLICATION } from '@xpscapes/protocol/sshsig'
+import { isHardwareSuite } from '@xpscapes/protocol/suites'
 import { decodeBase64Strict, encodeBase64, HttpError } from '../../../lib/http.ts'
 import { assertHumanHardwareDevice } from '../../identities/_domain/identity.ts'
 
@@ -41,9 +42,10 @@ export async function verifySignedPromptStatement(
   raw: unknown,
   options: {
     verifyAuthor: (person: string) => Promise<{ state: LogState } | null>
+    requireHardware?: boolean
     now?: Date
   },
-): Promise<{ id: string; statementId: string; record: PromptRecord; statement: SignedPromptStatement }> {
+): Promise<{ id: string; prompt: string; record: PromptRecord; statement: SignedPromptStatement }> {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     throw new HttpError(400, 'Expected prompt statement object with recordBytesBase64 and signer.')
   }
@@ -96,10 +98,13 @@ export async function verifySignedPromptStatement(
   if (!verifiedAuthor) {
     throw new HttpError(403, 'Author identity key log is not registered on this node.')
   }
-  const [promptId, statementId] = await Promise.all([derivePromptId(recordBytes), recordId('stmt1', recordBytes)])
-  const deviceCheck = signerAt(verifiedAuthor.state, signer.keylog, normalizedKey, statementId)
+  const [promptId, stmtId] = await Promise.all([derivePromptId(recordBytes), recordId('stmt1', recordBytes)])
+  const deviceCheck = signerAt(verifiedAuthor.state, signer.keylog, normalizedKey, stmtId)
   if (deviceCheck.status !== 'valid') {
     throw new HttpError(403, `Author signer device rejected: ${deviceCheck.reason}`)
+  }
+  if (options.requireHardware && !isHardwareSuite(normalizedKey)) {
+    throw new HttpError(403, 'This node requires a FIDO2 hardware key to sign prompt statements.')
   }
   assertHumanHardwareDevice(verifiedAuthor.state, signer.keylog, normalizedKey)
 
@@ -111,5 +116,5 @@ export async function verifySignedPromptStatement(
     throw new HttpError(413, 'Prompt statement is too large.')
   }
 
-  return { id: promptId, statementId, record, statement }
+  return { id: stmtId, prompt: promptId, record, statement }
 }

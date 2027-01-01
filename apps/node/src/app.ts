@@ -336,9 +336,9 @@ export async function startNode(
         } else if (stored.record.targetKind === 'venue') {
           deleted = venuesRepo.delete(stored.record.targetId)
         } else if (stored.record.targetKind === 'package') {
-          deleted = packagesRepo.delete(stored.record.targetId)
+          deleted = await packagesService.deletePackage(stored.record.targetId)
         } else if (stored.record.targetKind === 'prompt') {
-          deleted = promptsRepo.delete(stored.record.targetId)
+          deleted = await promptsService.deletePrompt(stored.record.targetId)
         }
         sendJson(res, 201, { ...stored, deleted })
         return
@@ -435,8 +435,8 @@ export async function startNode(
       }
       if (req.method === 'POST') {
         const body = await readStrictJsonBody(req, Math.min(config.maxJsonBytes, MAX_ECOSYSTEM_BODY_BYTES))
-        const stored = await promptsService.publish(body, options.now?.())
-        sendJson(res, 201, stored)
+        const result = await promptsService.publish(body, options.now?.())
+        sendJson(res, result.status, result.prompt)
         return
       }
     }

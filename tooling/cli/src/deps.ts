@@ -4,7 +4,7 @@
  */
 
 // Canonical ordering, signatures, key logs, releases and records.
-export { compareUtf8 } from '@xpscapes/protocol/canonical'
+export { compareUtf8, domainSha256 } from '@xpscapes/protocol/canonical'
 export {
   KEY_TYPES,
   SIGNER_FORM_TEXT,
@@ -30,6 +30,7 @@ export {
   headHasHardwareDevice,
   isHardwareSuite,
   isPostQuantumSuite,
+  meetsHumanCustody,
   suiteInfo,
 } from '@xpscapes/protocol/suites'
 export {
@@ -239,7 +240,22 @@ export {
   type Delegate,
   type Signature as PersonSignature,
 } from '@xpscapes/protocol/people/records'
-export { VENUE_ID_RE, venueItemKind, type VenueItem, type VenueRecord } from '@xpscapes/protocol/people/venue'
+export {
+  MAX_VENUE_HISTORY,
+  MAX_VENUE_RECORD_BYTES,
+  VENUE_ID_RE,
+  VENUE_NAMESPACE,
+  readVenueBody,
+  venueItemKind,
+  type VenueItem,
+  type VenueRecord,
+} from '@xpscapes/protocol/people/venue'
+export {
+  VENUE_LIST_LIMIT,
+  readVenueHistory,
+  readVenueList,
+  type VenueHint,
+} from '@xpscapes/protocol/people/venue-pages'
 export {
   MAX_PKG_RECORD_BYTES,
   PKG_FORMAT,
@@ -257,6 +273,7 @@ export {
   parsePackageRef,
   parseSemverRange,
   readPackageManifest,
+  readPackageManifestBytes,
   readPackageRecord,
   type PackageAttribution,
   type PackageBody,

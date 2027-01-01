@@ -11,6 +11,7 @@ import {
 } from '@xpscapes/protocol/pkg'
 import { recordId } from '@xpscapes/protocol/record'
 import { readPublicKey, verifySignature, XPSCAPES_APPLICATION } from '@xpscapes/protocol/sshsig'
+import { isHardwareSuite } from '@xpscapes/protocol/suites'
 import { decodeBase64Strict, encodeBase64, HttpError } from '../../../lib/http.ts'
 import { assertHumanHardwareDevice } from '../../identities/_domain/identity.ts'
 
@@ -31,6 +32,21 @@ export const MAX_PACKAGE_HISTORY = 256
 export const PACKAGE_LIST_LIMIT = 100
 export const PACKAGE_HISTORY_LIMIT = 32
 export const MAX_PACKAGE_STATEMENT_BYTES = 220 * 1024
+
+export type PreviousPackageState = {
+  readonly id: string
+  readonly package: string
+  readonly sequence: number
+  readonly author: string
+  readonly name: string
+  readonly kind: PackageKind
+}
+
+export type VerifiedPackageEnvelope = {
+  readonly id: string
+  readonly record: PackageRecord
+  readonly statement: SignedPackageStatement
+}
 
 const PKG_KIND_SET: ReadonlySet<string> = new Set(PKG_KINDS)
 
@@ -55,22 +71,17 @@ export function isPackageExpired(record: Pick<PackageRecord, 'expires'>, now = n
 }
 
 /**
- * Cryptographically verifies an author's hardware-signed `xpscapes-pkg@1` statement
- * using STRICT VERIFY-BEFORE-PARSE (verifies SSHSIG over raw bytes BEFORE decoding `csexp1`).
+ * Stateless STRICT VERIFY-BEFORE-PARSE check of an author's hardware-signed `xpscapes-pkg@1` statement.
+ * Verifies SSHSIG over raw bytes BEFORE decoding `csexp1` or acquiring any write lock.
  */
-export async function verifySignedPackageStatement(
+export async function verifySignedPackageEnvelope(
   raw: unknown,
   options: {
-    previousPackage?: {
-      readonly id: string
-      readonly package: string
-      readonly sequence: number
-      readonly author: string
-    } | null
     verifyAuthor: (person: string) => Promise<{ state: LogState } | null>
+    requireHardware?: boolean
     now?: Date
   },
-): Promise<{ id: string; record: PackageRecord; statement: SignedPackageStatement }> {
+): Promise<VerifiedPackageEnvelope> {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     throw new HttpError(400, 'Expected package statement object with recordBytesBase64 and signer.')
   }
@@ -126,25 +137,10 @@ export async function verifySignedPackageStatement(
   if (deviceCheck.status !== 'valid') {
     throw new HttpError(403, `Author signer device rejected: ${deviceCheck.reason}`)
   }
-  assertHumanHardwareDevice(verifiedAuthor.state, signer.keylog, normalizedKey)
-
-  if (options.previousPackage) {
-    if (record.author !== options.previousPackage.author) {
-      throw new HttpError(403, 'Package author mismatch: another person cannot overwrite this pkg1 ID.')
-    }
-    if (
-      record.package !== options.previousPackage.package ||
-      record.sequence !== options.previousPackage.sequence + 1 ||
-      record.previous !== options.previousPackage.id
-    ) {
-      throw new HttpError(
-        409,
-        `Package sequence conflict: expected sequence ${options.previousPackage.sequence + 1} with previous ${options.previousPackage.id}.`,
-      )
-    }
-  } else if (record.sequence !== 0 || record.previous !== null) {
-    throw new HttpError(409, 'First statement for a package must have sequence 0 and previous: null.')
+  if (options.requireHardware && !isHardwareSuite(normalizedKey)) {
+    throw new HttpError(403, 'This node requires a FIDO2 hardware key to sign package statements.')
   }
+  assertHumanHardwareDevice(verifiedAuthor.state, signer.keylog, normalizedKey)
 
   const statement: SignedPackageStatement = {
     recordBytesBase64: encodeBase64(recordBytes),
@@ -154,4 +150,51 @@ export async function verifySignedPackageStatement(
     throw new HttpError(413, 'Package statement is too large.')
   }
   return { id: stmtId, record, statement }
+}
+
+/** Pure continuity check enforcing author, slug, kind, and monotonic sequence invariants under lock. */
+export function assertPackageContinuity(record: PackageRecord, previousPackage: PreviousPackageState | null): void {
+  if (previousPackage) {
+    if (record.author !== previousPackage.author) {
+      throw new HttpError(403, 'Package author mismatch: another person cannot overwrite this pkg1 ID.')
+    }
+    if (record.manifest.name !== previousPackage.name) {
+      throw new HttpError(
+        409,
+        `Package name mismatch: cannot change slug from "${previousPackage.name}" to "${record.manifest.name}".`,
+      )
+    }
+    if (record.manifest.kind !== previousPackage.kind) {
+      throw new HttpError(
+        409,
+        `Package kind mismatch: cannot change kind from "${previousPackage.kind}" to "${record.manifest.kind}".`,
+      )
+    }
+    if (
+      record.package !== previousPackage.package ||
+      record.sequence !== previousPackage.sequence + 1 ||
+      record.previous !== previousPackage.id
+    ) {
+      throw new HttpError(
+        409,
+        `Package sequence conflict: expected sequence ${previousPackage.sequence + 1} with previous ${previousPackage.id}.`,
+      )
+    }
+  } else if (record.sequence !== 0 || record.previous !== null) {
+    throw new HttpError(409, 'First statement for a package must have sequence 0 and previous: null.')
+  }
+}
+
+export async function verifySignedPackageStatement(
+  raw: unknown,
+  options: {
+    previousPackage?: PreviousPackageState | null
+    verifyAuthor: (person: string) => Promise<{ state: LogState } | null>
+    requireHardware?: boolean
+    now?: Date
+  },
+): Promise<VerifiedPackageEnvelope> {
+  const verified = await verifySignedPackageEnvelope(raw, options)
+  assertPackageContinuity(verified.record, options.previousPackage ?? null)
+  return verified
 }

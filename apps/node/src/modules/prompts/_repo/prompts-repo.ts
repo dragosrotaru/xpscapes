@@ -1,29 +1,36 @@
+import { randomBytes } from 'node:crypto'
 import {
   closeSync,
   constants,
   existsSync,
+  fchmodSync,
   fstatSync,
+  fsyncSync,
   lstatSync,
   openSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
+  writeFileSync,
 } from 'node:fs'
-import { join } from 'node:path'
-import { ensureDir, safeJoin, writeJsonAtomic } from '../../../lib/atomic-fs.ts'
+import { dirname, join } from 'node:path'
+import { ensureDir, safeJoin } from '../../../lib/atomic-fs.ts'
 import { HttpError } from '../../../lib/http.ts'
 import { PROMPT_ID_RE, type PromptRecord, type SignedPromptStatement } from '../_domain/prompt.ts'
 
+const STMT_ID_RE = /^stmt1:[0-9a-f]{64}$/
+
 export type StoredPrompt = {
   readonly id: string
-  readonly statementId: string
+  readonly prompt: string
   readonly record: PromptRecord
   readonly statement: SignedPromptStatement
   readonly savedAt: string
 }
 
 const FILE_RE = /^[a-f0-9]{64}\.json$/
-const MAX_STORED_PROMPTS = 10_000
+export const MAX_STORED_PROMPTS = 10_000
 const MAX_STORED_PROMPT_FILE_BYTES = 256 * 1024
 
 function readRegularJsonBounded<T>(filePath: string, maxBytes: number): T | null {
@@ -45,6 +52,33 @@ function readRegularJsonBounded<T>(filePath: string, maxBytes: number): T | null
     return null
   } finally {
     closeSync(fd)
+  }
+}
+
+function writeJsonAtomicStrict(filePath: string, value: unknown): void {
+  const dir = dirname(filePath)
+  ensureDir(dir, 0o700)
+  const payload = Buffer.from(JSON.stringify(value, null, 2) + '\n', 'utf8')
+  const tempPath = `${filePath}.tmp.${process.pid}.${randomBytes(8).toString('hex')}`
+  let fd: number | undefined
+  try {
+    fd = openSync(tempPath, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600)
+    writeFileSync(fd, payload)
+    fchmodSync(fd, 0o600)
+    fsyncSync(fd)
+    closeSync(fd)
+    fd = undefined
+    renameSync(tempPath, filePath)
+  } catch (error) {
+    if (fd !== undefined) {
+      try {
+        closeSync(fd)
+      } catch {
+        // Ignore close error during cleanup
+      }
+    }
+    rmSync(tempPath, { force: true })
+    throw error
   }
 }
 
@@ -86,38 +120,41 @@ export class PromptsRepo {
         continue
       }
       if (st.isSymbolicLink() || !st.isFile() || st.size > MAX_STORED_PROMPT_FILE_BYTES) continue
-      const expectedId = 'prompt1:' + file.slice(0, -5)
+      const expectedPromptId = 'prompt1:' + file.slice(0, -5)
       const stored = readRegularJsonBounded<StoredPrompt>(fullPath, MAX_STORED_PROMPT_FILE_BYTES)
-      if (!stored || stored.id !== expectedId || stored.record?.visibility !== 'venue') {
+      if (
+        !stored ||
+        typeof stored.id !== 'string' ||
+        !STMT_ID_RE.test(stored.id) ||
+        stored.prompt !== expectedPromptId ||
+        stored.record?.visibility !== 'venue'
+      ) {
         continue
       }
-      this.cache.set(expectedId, stored)
+      this.cache.set(expectedPromptId, stored)
       loaded += 1
     }
   }
 
   get(promptId: string): StoredPrompt | null {
-    const file = this.promptPath(promptId)
-    const cached = this.cache.get(promptId)
-    if (cached) return cached
-    const onDisk = readRegularJsonBounded<StoredPrompt>(file, MAX_STORED_PROMPT_FILE_BYTES)
-    if (onDisk?.id === promptId && onDisk.record?.visibility === 'venue') {
-      this.cache.set(promptId, onDisk)
-      return onDisk
-    }
-    return null
+    this.promptPath(promptId)
+    return this.cache.get(promptId) ?? null
   }
 
   save(stored: StoredPrompt): void {
-    const file = this.promptPath(stored.id)
+    const promptId = stored.prompt
+    const file = this.promptPath(promptId)
+    if (!this.cache.has(promptId) && this.cache.size >= MAX_STORED_PROMPTS) {
+      throw new HttpError(503, 'Node storage limit reached.')
+    }
     if (existsSync(file)) {
       const st = lstatSync(file)
       if (st.isSymbolicLink() || !st.isFile()) {
         throw new HttpError(500, 'Refusing to overwrite symlink or non-regular prompt file.')
       }
     }
-    writeJsonAtomic(file, stored, 0o600)
-    this.cache.set(stored.id, stored)
+    writeJsonAtomicStrict(file, stored)
+    this.cache.set(promptId, stored)
   }
 
   delete(promptId: string): boolean {

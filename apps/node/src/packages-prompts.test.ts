@@ -10,7 +10,7 @@ import {
   type PackageManifest,
 } from '@xpscapes/protocol/pkg'
 import { derivePromptId, encodePromptBody, PROMPT_NAMESPACE } from '@xpscapes/protocol/prompt'
-import { encodeRecord } from '@xpscapes/protocol/record'
+import { encodeRecord, recordId } from '@xpscapes/protocol/record'
 import { inception, testKey } from '@xpscapes/protocol/testing'
 import { afterAll, describe, expect, it, vi } from 'vitest'
 import { startNode, type RunningNode } from './app.ts'
@@ -55,7 +55,7 @@ describe('Wave 2A Multi-Artifact Packages, Signed Venue Prompts, and Multi-Artif
     rmSync(workDir, { recursive: true, force: true })
   })
 
-  it('verifies, stores, filters, paginates, and persists packages and venue prompts across restart', async () => {
+  it('verifies, stores, filters, paginates, enforces immutability, and persists packages and venue prompts across restart', async () => {
     const dataDir = join(workDir, 'eco-node')
     const node = await startNode({
       dataDir,
@@ -118,7 +118,7 @@ describe('Wave 2A Multi-Artifact Packages, Signed Venue Prompts, and Multi-Artif
     })
     expect(garbagePkg.status).toBe(403)
 
-    // Valid seq=0 genesis package -> 201
+    // Valid seq=0 genesis package -> 201 with canonical { id: stmt1:, package: pkg1:, record, statement, savedAt, historyCount }
     const seq0Bytes = encodePackageRecord({
       v: 1,
       kind: 'package',
@@ -131,6 +131,7 @@ describe('Wave 2A Multi-Artifact Packages, Signed Venue Prompts, and Multi-Artif
       issued: new Date(now).toISOString(),
     })
     const pkgId = await derivePackageId(seq0Bytes)
+    const seq0StmtId = await recordId('stmt1', seq0Bytes)
     const seq0Sig = authorSk.sign(seq0Bytes, PKG_NAMESPACE)
 
     // Tampered signature over valid bytes -> 403
@@ -157,9 +158,12 @@ describe('Wave 2A Multi-Artifact Packages, Signed Venue Prompts, and Multi-Artif
     expect(pub0.status).toBe(201)
     const view0 = (await pub0.json()) as {
       id: string
+      package: string
       historyCount: number
       record: { package: string; sequence: number; manifest: { version: string } }
     }
+    expect(view0.id).toBe(seq0StmtId)
+    expect(view0.package).toBe(pkgId)
     expect(view0.record.package).toBe(pkgId)
     expect(view0.record.sequence).toBe(0)
     expect(view0.historyCount).toBe(1)
@@ -189,6 +193,71 @@ describe('Wave 2A Multi-Artifact Packages, Signed Venue Prompts, and Multi-Artif
       }),
     })
     expect(hijackRes.status).toBe(403)
+
+    // P1-2: Mutating manifest.name or manifest.kind on seq=1 -> 409!
+    const renameBytes = encodePackageRecord({
+      v: 1,
+      kind: 'package',
+      package: pkgId,
+      sequence: 1,
+      previous: view0.id,
+      author: va.state.person,
+      manifest: makeManifest({
+        name: 'renamed-slug',
+        version: '1.0.1',
+        attribution: { author: 'Studio A', person: va.state.person },
+      }),
+      tree: tree1,
+      issued: new Date(now + 1500).toISOString(),
+    })
+    expect(
+      (
+        await fetch(`${node.url}/api/v1/packages`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            recordBytesBase64: encodeBase64(renameBytes),
+            signer: {
+              key: authorSk.publicKey,
+              keylog: va.state.head,
+              signature: authorSk.sign(renameBytes, PKG_NAMESPACE),
+            },
+          }),
+        })
+      ).status,
+    ).toBe(409)
+
+    const rekindBytes = encodePackageRecord({
+      v: 1,
+      kind: 'package',
+      package: pkgId,
+      sequence: 1,
+      previous: view0.id,
+      author: va.state.person,
+      manifest: makeManifest({
+        kind: 'plugin',
+        version: '1.0.1',
+        attribution: { author: 'Studio A', person: va.state.person },
+      }),
+      tree: tree1,
+      issued: new Date(now + 1600).toISOString(),
+    })
+    expect(
+      (
+        await fetch(`${node.url}/api/v1/packages`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            recordBytesBase64: encodeBase64(rekindBytes),
+            signer: {
+              key: authorSk.publicKey,
+              keylog: va.state.head,
+              signature: authorSk.sign(rekindBytes, PKG_NAMESPACE),
+            },
+          }),
+        })
+      ).status,
+    ).toBe(409)
 
     // Sequence gap (seq=2 when tip is 0) -> 409
     const gapBytes = encodePackageRecord({
@@ -241,11 +310,17 @@ describe('Wave 2A Multi-Artifact Packages, Signed Venue Prompts, and Multi-Artif
       }),
     })
     expect(pub1.status).toBe(201)
-    const view1 = (await pub1.json()) as { id: string; historyCount: number; record: { manifest: { version: string } } }
+    const view1 = (await pub1.json()) as {
+      id: string
+      package: string
+      historyCount: number
+      record: { manifest: { version: string } }
+    }
+    expect(view1.package).toBe(pkgId)
     expect(view1.historyCount).toBe(2)
     expect(view1.record.manifest.version).toBe('1.1.0')
 
-    // Second package of kind='skill' for filtering tests
+    // Second package of kind='skill' for filtering & cursor pagination tests
     const skillBytes = encodePackageRecord({
       v: 1,
       kind: 'package',
@@ -281,71 +356,92 @@ describe('Wave 2A Multi-Artifact Packages, Signed Venue Prompts, and Multi-Artif
     })
     expect(pubSkill.status).toBe(201)
 
-    // GET single, invalid ID (400), missing ID (404), history pagination
+    // GET single, invalid ID (400), missing ID (404), canonical history shape [{ id, statement }]
     expect((await fetch(`${node.url}/api/v1/packages/not-a-pkg`)).status).toBe(400)
     expect((await fetch(`${node.url}/api/v1/packages/pkg1:${'f'.repeat(64)}`)).status).toBe(404)
     const singleRes = await fetch(`${node.url}/api/v1/packages/${encodeURIComponent(pkgId)}`)
     expect(singleRes.status).toBe(200)
     expect(await singleRes.json()).toMatchObject({
       id: view1.id,
+      package: pkgId,
       historyCount: 2,
       record: { package: pkgId, sequence: 1, manifest: { version: '1.1.0' } },
     })
 
     const hist0 = (await (
       await fetch(`${node.url}/api/v1/packages/${encodeURIComponent(pkgId)}/history?cursor=0&limit=1`)
-    ).json()) as { historyCount: number; nextCursor: number | null; history: { id: string }[] }
+    ).json()) as {
+      package: string
+      tip: string
+      historyCount: number
+      nextCursor: number | null
+      history: Array<Record<string, unknown>>
+    }
+    expect(hist0.package).toBe(pkgId)
+    expect(hist0.tip).toBe(view1.id)
     expect(hist0.historyCount).toBe(2)
     expect(hist0.nextCursor).toBe(1)
     expect(hist0.history).toHaveLength(1)
+    expect(Object.keys(hist0.history[0]!).toSorted()).toEqual(['id', 'statement'])
     expect(hist0.history[0]!.id).toBe(view0.id)
 
     const hist1 = (await (
       await fetch(`${node.url}/api/v1/packages/${encodeURIComponent(pkgId)}/history?cursor=1&limit=1`)
-    ).json()) as { nextCursor: number | null; history: { id: string }[] }
+    ).json()) as { nextCursor: number | null; history: Array<{ id: string }> }
     expect(hist1.nextCursor).toBeNull()
     expect(hist1.history[0]!.id).toBe(view1.id)
 
-    // GET list filtering by kind, tag, author, q, limit
+    // GET list filtering by kind, tag, author, q, limit, and cursor pagination
     const allPkgs = (await (await fetch(`${node.url}/api/v1/packages`)).json()) as {
-      packages: { record: { package: string } }[]
+      packages: { package: string }[]
       total: number
+      nextCursor: string | null
     }
     expect(allPkgs.total).toBe(2)
     expect(allPkgs.packages).toHaveLength(2)
+    expect(allPkgs.nextCursor).toBeNull()
+
+    const page1 = (await (await fetch(`${node.url}/api/v1/packages?limit=1`)).json()) as {
+      packages: { package: string }[]
+      total: number
+      nextCursor: string | null
+    }
+    expect(page1.total).toBe(2)
+    expect(page1.packages).toHaveLength(1)
+    expect(page1.nextCursor).toBe(page1.packages[0]!.package)
+
+    const page2 = (await (
+      await fetch(`${node.url}/api/v1/packages?limit=1&cursor=${encodeURIComponent(page1.nextCursor!)}`)
+    ).json()) as { packages: { package: string }[]; total: number; nextCursor: string | null }
+    expect(page2.packages).toHaveLength(1)
+    expect(page2.packages[0]!.package).not.toBe(page1.packages[0]!.package)
+    expect(page2.nextCursor).toBeNull()
 
     const byKind = (await (await fetch(`${node.url}/api/v1/packages?kind=skill`)).json()) as {
-      packages: { record: { package: string } }[]
+      packages: { package: string }[]
       total: number
     }
     expect(byKind.total).toBe(1)
-    expect(byKind.packages[0]!.record.package).toBe(skillPkgId)
+    expect(byKind.packages[0]!.package).toBe(skillPkgId)
 
     const byTag = (await (await fetch(`${node.url}/api/v1/packages?tag=acid`)).json()) as {
-      packages: { record: { package: string } }[]
+      packages: { package: string }[]
       total: number
     }
     expect(byTag.total).toBe(1)
-    expect(byTag.packages[0]!.record.package).toBe(pkgId)
+    expect(byTag.packages[0]!.package).toBe(pkgId)
 
     const byQ = (await (await fetch(`${node.url}/api/v1/packages?q=eurorack`)).json()) as {
-      packages: { record: { package: string } }[]
+      packages: { package: string }[]
       total: number
     }
     expect(byQ.total).toBe(1)
-    expect(byQ.packages[0]!.record.package).toBe(skillPkgId)
+    expect(byQ.packages[0]!.package).toBe(skillPkgId)
 
     const byAuthor = (await (
       await fetch(`${node.url}/api/v1/packages?author=${encodeURIComponent(va.state.person)}`)
     ).json()) as { total: number }
     expect(byAuthor.total).toBe(1)
-
-    const limited = (await (await fetch(`${node.url}/api/v1/packages?limit=1`)).json()) as {
-      packages: unknown[]
-      total: number
-    }
-    expect(limited.total).toBe(2)
-    expect(limited.packages).toHaveLength(1)
 
     // Tight 256 KiB body cap enforced on POST /api/v1/packages
     const tooBig = await fetch(`${node.url}/api/v1/packages`, {
@@ -397,7 +493,7 @@ describe('Wave 2A Multi-Artifact Packages, Signed Venue Prompts, and Multi-Artif
       expect(res.status, `visibility=${forbidden}`).toBe(400)
     }
 
-    // Valid venue prompt -> 201
+    // Valid venue prompt -> 201 on create, 200 on idempotent duplicate POST!
     const promptBytes = encodePromptBody({
       v: 1,
       kind: 'prompt',
@@ -411,22 +507,37 @@ describe('Wave 2A Multi-Artifact Packages, Signed Venue Prompts, and Multi-Artif
       issued: new Date(now).toISOString(),
     })
     const expectedPromptId = await derivePromptId(promptBytes)
+    const expectedPromptStmtId = await recordId('stmt1', promptBytes)
+    const promptPayload = {
+      recordBytesBase64: encodeBase64(promptBytes),
+      signer: {
+        key: authorSk.publicKey,
+        keylog: va.state.head,
+        signature: authorSk.sign(promptBytes, PROMPT_NAMESPACE),
+      },
+    }
     const promptPub = await fetch(`${node.url}/api/v1/prompts`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        recordBytesBase64: encodeBase64(promptBytes),
-        signer: {
-          key: authorSk.publicKey,
-          keylog: va.state.head,
-          signature: authorSk.sign(promptBytes, PROMPT_NAMESPACE),
-        },
-      }),
+      body: JSON.stringify(promptPayload),
     })
     expect(promptPub.status).toBe(201)
-    const storedPrompt = (await promptPub.json()) as { id: string; record: { visibility: string; title: string } }
-    expect(storedPrompt.id).toBe(expectedPromptId)
+    const storedPrompt = (await promptPub.json()) as {
+      id: string
+      prompt: string
+      record: { visibility: string; title: string }
+    }
+    expect(storedPrompt.id).toBe(expectedPromptStmtId)
+    expect(storedPrompt.prompt).toBe(expectedPromptId)
     expect(storedPrompt.record.visibility).toBe('venue')
+
+    // Idempotent duplicate POST -> 200
+    const promptDup = await fetch(`${node.url}/api/v1/prompts`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(promptPayload),
+    })
+    expect(promptDup.status).toBe(200)
 
     // GET single & filtered prompts
     expect((await fetch(`${node.url}/api/v1/prompts/not-a-prompt`)).status).toBe(400)
@@ -435,9 +546,11 @@ describe('Wave 2A Multi-Artifact Packages, Signed Venue Prompts, and Multi-Artif
 
     const promptList = (await (
       await fetch(`${node.url}/api/v1/prompts?tag=tape&q=pitch&author=${encodeURIComponent(va.state.person)}`)
-    ).json()) as { prompts: { id: string }[]; total: number }
+    ).json()) as { prompts: { id: string; prompt: string }[]; total: number; nextCursor: string | null }
     expect(promptList.total).toBe(1)
-    expect(promptList.prompts[0]!.id).toBe(expectedPromptId)
+    expect(promptList.nextCursor).toBeNull()
+    expect(promptList.prompts[0]!.id).toBe(expectedPromptStmtId)
+    expect(promptList.prompts[0]!.prompt).toBe(expectedPromptId)
 
     // --- MULTI-ARTIFACT VENUE ---
     const venueBytes = encodeRecord({
@@ -533,6 +646,7 @@ describe('Wave 2A Multi-Artifact Packages, Signed Venue Prompts, and Multi-Artif
     expect(reloadedPkg.status).toBe(200)
     expect(await reloadedPkg.json()).toMatchObject({
       id: view1.id,
+      package: pkgId,
       historyCount: 2,
       record: { manifest: { version: '1.1.0' } },
     })
@@ -543,7 +657,8 @@ describe('Wave 2A Multi-Artifact Packages, Signed Venue Prompts, and Multi-Artif
     const reloadedPrompt = await fetch(`${restarted.url}/api/v1/prompts/${encodeURIComponent(expectedPromptId)}`)
     expect(reloadedPrompt.status).toBe(200)
     expect(await reloadedPrompt.json()).toMatchObject({
-      id: expectedPromptId,
+      id: expectedPromptStmtId,
+      prompt: expectedPromptId,
       record: { title: 'Ambient Tape Loop', visibility: 'venue' },
     })
   })
