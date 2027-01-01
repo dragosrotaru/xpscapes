@@ -1,0 +1,19 @@
+{
+  "name": "@xpscapes/desktop",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Unified XP Scapes desktop app combining Vault, Studio workspace, verified playback, built-in Local Node, and dual TS/Rust engine benchmarks.",
+  "type": "module",
+  "scripts": {
+    "start": "node src/server.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@xpscapes/node": "workspace:*",
+    "@xpscapes/plugins": "workspace:*",
+    "@xpscapes/protocol": "workspace:*",
+    "@xpscapes/scape-core": "workspace:*",
+    "@xpscapes/vault": "workspace:*"
+  }
+}

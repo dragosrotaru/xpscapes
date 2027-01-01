@@ -1,0 +1,509 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="xp-csrf" content="__XP_CSRF_TOKEN__" />
+    <title>XP Scapes</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <aside class="rail" aria-label="Primary navigation">
+      <div class="brand">
+        <span class="brand-mark">XP SCAPES</span>
+        <span class="brand-caption">Unified</span>
+      </div>
+
+      <nav class="nav-list" role="tablist" aria-label="Spaces">
+        <button
+          type="button"
+          class="nav-item active"
+          role="tab"
+          aria-selected="true"
+          aria-controls="space-explore"
+          data-space="explore"
+        >
+          <span>Explore</span>
+          <span class="nav-dot" aria-hidden="true"></span>
+        </button>
+        <button
+          type="button"
+          class="nav-item"
+          role="tab"
+          aria-selected="false"
+          aria-controls="space-studio"
+          data-space="studio"
+        >
+          <span>Studio</span>
+          <span class="nav-dot" aria-hidden="true"></span>
+        </button>
+        <button
+          type="button"
+          class="nav-item"
+          role="tab"
+          aria-selected="false"
+          aria-controls="space-vault"
+          data-space="vault"
+        >
+          <span>Vault</span>
+          <span class="nav-dot" aria-hidden="true"></span>
+        </button>
+        <button
+          type="button"
+          class="nav-item"
+          role="tab"
+          aria-selected="false"
+          aria-controls="space-node"
+          data-space="node"
+        >
+          <span>Local Node &amp; Engine</span>
+          <span class="nav-dot" aria-hidden="true"></span>
+        </button>
+      </nav>
+
+      <div class="rail-footer">
+        <button type="button" id="rail-node-pill" class="status-pill" data-jump-space="node">
+          <span id="rail-node-dot" class="live-dot" aria-hidden="true"></span>
+          <span id="rail-node-label" class="status-pill-text">Official Nodes</span>
+        </button>
+        <div id="rail-local-hint" class="rail-meta">Local Node · Off</div>
+      </div>
+    </aside>
+
+    <main class="canvas">
+      <!-- SPACE 1: EXPLORE -->
+      <section id="space-explore" class="space active" role="tabpanel" aria-label="Explore">
+        <header class="page-head">
+          <div>
+            <p class="eyebrow">Explore</p>
+            <h1 class="page-title">Curated Venues &amp; Public Scapes</h1>
+            <p class="page-subtitle">
+              Verified worlds and curated programs from your active network — ready for anyone to open and play.
+            </p>
+          </div>
+          <div class="head-actions">
+            <button type="button" id="explore-refresh-btn" class="btn btn-secondary">Refresh</button>
+          </div>
+        </header>
+
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <h2>Active Network Source</h2>
+              <p id="explore-source-meta" class="muted">Connecting to active node…</p>
+            </div>
+            <span id="explore-status-badge" class="badge">
+              <span id="explore-status-dot" class="live-dot" aria-hidden="true"></span>
+              <span id="explore-status-text">Checking</span>
+            </span>
+          </div>
+          <p id="explore-note" class="notice hidden"></p>
+        </div>
+
+        <div class="section-block">
+          <div class="section-head">
+            <h2>Curated Venues</h2>
+            <p class="muted">Signed programs curated by artists and communities.</p>
+          </div>
+          <div id="explore-venues-grid" class="grid-two">
+            <div class="empty-card">Loading Curated Venues…</div>
+          </div>
+        </div>
+
+        <div class="section-block">
+          <div class="section-head">
+            <h2>Public Scapes</h2>
+            <p class="muted">Published works with verifiable cryptographic release proofs.</p>
+          </div>
+          <div id="explore-scapes-grid" class="grid-two">
+            <div class="empty-card">Loading Public Scapes…</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- SPACE 2: STUDIO -->
+      <section id="space-studio" class="space" role="tabpanel" aria-label="Studio">
+        <header class="page-head">
+          <div>
+            <p class="eyebrow">Studio</p>
+            <h1 class="page-title">Create, Patch &amp; Output</h1>
+            <p class="page-subtitle">
+              Open local Scape folders, launch the Studio &amp; Rig Patchbay, or send clean frames to any display.
+            </p>
+          </div>
+          <div class="head-actions">
+            <button type="button" id="studio-pack-btn" class="btn btn-primary">Pack &amp; Verify Active Scape</button>
+            <button type="button" id="studio-refresh-btn" class="btn btn-secondary">Refresh</button>
+          </div>
+        </header>
+
+        <div class="grid-two">
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <p class="eyebrow">Active Folder</p>
+                <h2 id="studio-active-title">No folder selected</h2>
+              </div>
+              <span id="studio-active-badge" class="badge">Ready</span>
+            </div>
+            <p id="studio-active-path" class="mono muted">—</p>
+            <div class="stat-row">
+              <div class="stat-cell">
+                <span class="stat-label">Pal Entries</span>
+                <span id="studio-entry-count" class="stat-value">0</span>
+              </div>
+              <div class="stat-cell">
+                <span class="stat-label">Media Files</span>
+                <span id="studio-media-count" class="stat-value">0</span>
+              </div>
+              <div class="stat-cell">
+                <span class="stat-label">Rig Patchbay</span>
+                <span id="studio-rig-state" class="stat-value">Standard</span>
+              </div>
+            </div>
+            <p id="studio-pack-result" class="notice hidden"></p>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <p class="eyebrow">Live Workspace &amp; Displays</p>
+                <h2>Studio Server &amp; Outputs</h2>
+              </div>
+              <span class="badge">
+                <span id="studio-server-dot" class="live-dot" aria-hidden="true"></span>
+                <span id="studio-server-state">Checking</span>
+              </span>
+            </div>
+            <p id="studio-server-url" class="mono muted">http://127.0.0.1:5175</p>
+            <p class="muted">
+              Connects automatically when Studio is running locally, or uses the built-in verified viewer for offline
+              playback.
+            </p>
+            <div class="button-row">
+              <a
+                id="studio-open-link"
+                class="btn btn-primary"
+                href="http://127.0.0.1:5175"
+                target="_blank"
+                rel="noreferrer"
+              >
+                Open Studio
+              </a>
+              <a
+                id="studio-output-link"
+                class="btn btn-secondary"
+                href="http://127.0.0.1:5175/output.html"
+                target="_blank"
+                rel="noreferrer"
+              >
+                Display Output
+              </a>
+              <a
+                id="studio-remote-link"
+                class="btn btn-secondary"
+                href="http://127.0.0.1:5175/remote.html"
+                target="_blank"
+                rel="noreferrer"
+              >
+                Phone Remote
+              </a>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <h2>Open a Local Scape Folder</h2>
+              <p class="muted">Point Studio at any folder containing a valid <code>scape.pal</code> header.</p>
+            </div>
+          </div>
+          <form id="studio-open-form" class="inline-form">
+            <input
+              type="text"
+              id="studio-folder-input"
+              class="input"
+              placeholder="/path/to/your-scape"
+              autocomplete="off"
+              spellcheck="false"
+            />
+            <button type="submit" class="btn btn-primary">Open Folder</button>
+          </form>
+          <div id="studio-folders-list" class="list-stack"></div>
+        </div>
+      </section>
+
+      <!-- SPACE 3: VAULT -->
+      <section id="space-vault" class="space" role="tabpanel" aria-label="Vault">
+        <header class="page-head">
+          <div>
+            <p class="eyebrow">Vault</p>
+            <h1 class="page-title">Identity, Private Scapes &amp; People</h1>
+            <p class="page-subtitle">
+              Your local-first keys, hybrid post-quantum private archive, people, inbox, and backups — built right into
+              this app.
+            </p>
+          </div>
+          <div class="head-actions">
+            <button type="button" id="vault-backup-btn" class="btn btn-primary">Create Backup Snapshot</button>
+            <button type="button" id="vault-refresh-btn" class="btn btn-secondary">Refresh</button>
+          </div>
+        </header>
+
+        <div class="grid-two">
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <p class="eyebrow">Identity</p>
+                <h2 id="vault-identity-name">Not initialized yet</h2>
+              </div>
+              <span class="badge">
+                <span id="vault-identity-dot" class="live-dot" aria-hidden="true"></span>
+                <span id="vault-identity-state">Checking</span>
+              </span>
+            </div>
+            <p id="vault-identity-person" class="mono muted">—</p>
+            <form id="vault-name-form" class="inline-form">
+              <input
+                type="text"
+                id="vault-display-name-input"
+                class="input"
+                placeholder="Display name"
+                autocomplete="off"
+              />
+              <button type="submit" class="btn btn-secondary">Save Name</button>
+            </form>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <p class="eyebrow">Encrypted Archive</p>
+                <h2>Private &amp; Shared Vault</h2>
+              </div>
+              <span class="badge">
+                <span id="vault-lock-dot" class="live-dot" aria-hidden="true"></span>
+                <span id="vault-lock-state">Locked</span>
+              </span>
+            </div>
+            <div class="stat-row">
+              <div class="stat-cell">
+                <span class="stat-label">Sealed Items</span>
+                <span id="vault-item-count" class="stat-value">0</span>
+              </div>
+              <div class="stat-cell">
+                <span class="stat-label">People</span>
+                <span id="vault-people-count" class="stat-value">0</span>
+              </div>
+              <div class="stat-cell">
+                <span class="stat-label">Inbox Offers</span>
+                <span id="vault-inbox-count" class="stat-value">0</span>
+              </div>
+            </div>
+            <p id="vault-home-path" class="mono muted">—</p>
+          </div>
+        </div>
+
+        <div class="grid-two">
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <h2>Published Scapes</h2>
+                <p class="muted">Releases tracked by your embedded Vault checkpoints.</p>
+              </div>
+              <span id="vault-published-count" class="badge">0</span>
+            </div>
+            <div id="vault-published-list" class="list-stack">
+              <div class="empty-inline">No published Scapes tracked yet.</div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <h2>Local Backup Snapshots</h2>
+                <p class="muted">Verified local archives stored inside your private home folder.</p>
+              </div>
+              <span id="vault-backups-count" class="badge">0</span>
+            </div>
+            <div id="vault-backups-list" class="list-stack">
+              <div class="empty-inline">No local snapshots yet.</div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- SPACE 4: LOCAL NODE & ENGINE -->
+      <section id="space-node" class="space" role="tabpanel" aria-label="Local Node and Engine">
+        <header class="page-head">
+          <div>
+            <p class="eyebrow">Local Node &amp; Engine</p>
+            <h1 class="page-title">Built-in Local Node &amp; Runtime</h1>
+            <p class="page-subtitle">
+              Run a real <code>xpscapes-node@1</code> right on this computer with one click, choose your network, and
+              benchmark the TypeScript and Rust engines side by side.
+            </p>
+          </div>
+        </header>
+
+        <!-- 1-Click Built-in Local Node Toggle -->
+        <div class="card hero-card">
+          <div class="hero-row">
+            <div class="hero-copy">
+              <div class="hero-title-row">
+                <span id="local-node-dot" class="live-dot live-dot-lg" aria-hidden="true"></span>
+                <h2 id="local-node-headline">Built-in Local Node · Off</h2>
+              </div>
+              <p id="local-node-subline" class="muted">
+                Starts an embedded loopback node on <code>127.0.0.1:4192</code> for hosting repos, Curated Venues, and
+                encrypted Vault backups locally.
+              </p>
+              <p id="local-node-key" class="mono muted hidden"></p>
+            </div>
+            <div class="hero-actions">
+              <button type="button" id="local-node-toggle-btn" class="btn btn-primary btn-lg">Start Local Node</button>
+            </div>
+          </div>
+
+          <div class="counters-grid">
+            <div class="counter-tile">
+              <span class="stat-label">Repositories</span>
+              <span id="count-repos" class="counter-value">0</span>
+            </div>
+            <div class="counter-tile">
+              <span class="stat-label">Curated Venues</span>
+              <span id="count-venues" class="counter-value">0</span>
+            </div>
+            <div class="counter-tile">
+              <span class="stat-label">Ciphertexts</span>
+              <span id="count-vault" class="counter-value">0</span>
+            </div>
+            <div class="counter-tile">
+              <span class="stat-label">Releases</span>
+              <span id="count-releases" class="counter-value">0</span>
+            </div>
+            <div class="counter-tile">
+              <span class="stat-label">Expressions</span>
+              <span id="count-expressions" class="counter-value">0</span>
+            </div>
+            <div class="counter-tile">
+              <span class="stat-label">Identities</span>
+              <span id="count-identities" class="counter-value">0</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Active Network Target Selector -->
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <h2>Active Network Target</h2>
+              <p class="muted">Choose where Explore, publishing, and discovery connect.</p>
+            </div>
+            <span id="active-mode-badge" class="badge">Official Nodes</span>
+          </div>
+
+          <div class="mode-grid" role="radiogroup" aria-label="Active Network Target">
+            <button type="button" class="mode-option" data-node-mode="official">
+              <span class="mode-title">Official Nodes</span>
+              <span class="mode-desc">Ulysses &amp; Odysseus with automatic failover</span>
+            </button>
+            <button type="button" class="mode-option" data-node-mode="local">
+              <span class="mode-title">My Local Node</span>
+              <span class="mode-desc">Your built-in loopback node on this machine</span>
+            </button>
+            <button type="button" class="mode-option" data-node-mode="custom">
+              <span class="mode-title">Custom Node</span>
+              <span class="mode-desc">Any friend, community, or self-hosted HTTPS node</span>
+            </button>
+          </div>
+
+          <form id="custom-node-form" class="inline-form">
+            <input
+              type="url"
+              id="custom-node-input"
+              class="input"
+              placeholder="https://node.example.org"
+              autocomplete="off"
+              spellcheck="false"
+            />
+            <button type="submit" class="btn btn-secondary">Use Custom Node</button>
+          </form>
+        </div>
+
+        <!-- Dual-Engine TypeScript vs Rust Benchmark -->
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <p class="eyebrow">Dual Engine</p>
+              <h2>TypeScript vs Rust Benchmark</h2>
+              <p class="muted">
+                Measures deterministic <code>.scape</code> packing, SHA-256 manifest hashing, and Pal Lisp v2 parse/eval
+                latency on your active Scape.
+              </p>
+            </div>
+            <button type="button" id="benchmark-run-btn" class="btn btn-primary">Run Benchmark</button>
+          </div>
+
+          <div class="grid-two">
+            <div class="engine-box">
+              <div class="card-head">
+                <h3>TypeScript Engine</h3>
+                <span class="badge">
+                  <span class="live-dot is-live" aria-hidden="true"></span>
+                  <span id="bench-ts-runtime">Ready</span>
+                </span>
+              </div>
+              <div class="stat-row">
+                <div class="stat-cell">
+                  <span class="stat-label">Total p50</span>
+                  <span id="bench-ts-p50" class="stat-value">—</span>
+                </div>
+                <div class="stat-cell">
+                  <span class="stat-label">Total p95</span>
+                  <span id="bench-ts-p95" class="stat-value">—</span>
+                </div>
+                <div class="stat-cell">
+                  <span class="stat-label">Throughput</span>
+                  <span id="bench-ts-ops" class="stat-value">—</span>
+                </div>
+              </div>
+              <p id="bench-ts-detail" class="mono muted">Press Run Benchmark to measure active Scape.</p>
+            </div>
+
+            <div class="engine-box">
+              <div class="card-head">
+                <h3>Rust Engine</h3>
+                <span class="badge">
+                  <span id="bench-rs-dot" class="live-dot" aria-hidden="true"></span>
+                  <span id="bench-rs-status">Checking</span>
+                </span>
+              </div>
+              <div class="stat-row">
+                <div class="stat-cell">
+                  <span class="stat-label">Total p50</span>
+                  <span id="bench-rs-p50" class="stat-value">—</span>
+                </div>
+                <div class="stat-cell">
+                  <span class="stat-label">Total p95</span>
+                  <span id="bench-rs-p95" class="stat-value">—</span>
+                </div>
+                <div class="stat-cell">
+                  <span class="stat-label">Speedup</span>
+                  <span id="bench-rs-speedup" class="stat-value">—</span>
+                </div>
+              </div>
+              <p id="bench-rs-detail" class="mono muted">Checking for local xpscapes-rs binary…</p>
+            </div>
+          </div>
+
+          <p id="bench-manifest-line" class="mono muted hidden"></p>
+        </div>
+      </section>
+    </main>
+
+    <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+    <script src="/app.js"></script>
+  </body>
+</html>
