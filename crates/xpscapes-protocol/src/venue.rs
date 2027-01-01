@@ -19,7 +19,7 @@ use crate::csexp1::{
     c_record, decode_canonical, encode_canonical, read_canonical_record, CanonicalValue,
 };
 use crate::keylog::LogState;
-use crate::pkg::{is_open_spdx_license, is_valid_slug, parse_semver, PackageKind, MAX_PKG_TAGS};
+use crate::pkg::{is_valid_slug, is_valid_spdx_license, is_valid_tag, parse_semver, PackageKind};
 use crate::release_policy::{signer_at, SignerCheck};
 use crate::sha256::{
     domain_sha256, is_prefixed_hex64, is_valid_keylog_id, is_valid_sha256_id, is_valid_stmt_id,
@@ -35,6 +35,7 @@ pub const VENUE_NAMESPACE: &str = "xpscapes-venue@1";
 /// VEN-9: Hard 64 KiB cap checked strictly BEFORE signature verification.
 pub const MAX_VENUE_RECORD_BYTES: usize = 64 * 1024;
 pub const MAX_VENUE_ITEMS: usize = 64;
+pub const MAX_VENUE_ITEM_TAGS: usize = 12;
 pub const MAX_VENUE_HISTORY: i64 = 128;
 /// VEN-3: Short 30-day max issue validity so curator removals propagate promptly.
 pub const MAX_VENUE_SPAN_MS: i64 = 30 * 86_400_000;
@@ -501,9 +502,9 @@ fn parse_venue_item(raw: &CanonicalValue) -> Result<VenueItem, VenueError> {
 
     let license = if let Some(v) = rec.fields.get("license") {
         let s = require_str(v, "Invalid venue item.license.")?;
-        if !is_open_spdx_license(s) {
+        if !is_valid_spdx_license(s) {
             return Err(VenueError::BadRequest(format!(
-                "venue item.license must be an open SPDX license: {s}"
+                "venue item.license must be a valid SPDX identifier: {s}"
             )));
         }
         Some(s.to_owned())
@@ -514,21 +515,21 @@ fn parse_venue_item(raw: &CanonicalValue) -> Result<VenueItem, VenueError> {
     let tags = if let Some(v) = rec.fields.get("tags") {
         let CanonicalValue::List(list) = v else {
             return Err(VenueError::BadRequest(format!(
-                "venue item.tags must be a list of at most {MAX_PKG_TAGS} slugs."
+                "venue item.tags must contain at most {MAX_VENUE_ITEM_TAGS} tags."
             )));
         };
-        if list.len() > MAX_PKG_TAGS {
+        if list.len() > MAX_VENUE_ITEM_TAGS {
             return Err(VenueError::BadRequest(format!(
-                "venue item.tags must contain at most {MAX_PKG_TAGS} tags."
+                "venue item.tags must contain at most {MAX_VENUE_ITEM_TAGS} tags."
             )));
         }
         let mut seen = BTreeSet::new();
         let mut out = Vec::with_capacity(list.len());
         for t in list {
             let s = require_str(t, "Every venue item tag must be a string.")?;
-            if !is_valid_slug(s) {
+            if !is_valid_tag(s) {
                 return Err(VenueError::BadRequest(format!(
-                    "Invalid venue item tag: {s}"
+                    "Each venue item tag must match /^[a-z0-9][a-z0-9-]{{0,31}}$/: {s}"
                 )));
             }
             if !seen.insert(s) {
@@ -1357,10 +1358,20 @@ mod tests {
             Some(&["lighting".to_owned(), "skill".to_owned()][..])
         );
 
-        // Proprietary license in venue item rejected!
+        // Malformed license (space) or >12 tags or SemVer +build rejected!
         let mut bad_lic = multi.clone();
-        bad_lic.items[0].license = Some("PROPRIETARY".into());
+        bad_lic.items[0].license = Some("Not A License".into());
         let bad_bytes = encode_venue_body(&bad_lic).unwrap();
         assert!(read_venue_body(&bad_bytes, now_ms).is_err());
+
+        let mut bad_tags = multi.clone();
+        bad_tags.items[0].tags = Some((0..13).map(|i| format!("t-{i}")).collect());
+        let bad_tag_bytes = encode_venue_body(&bad_tags).unwrap();
+        assert!(read_venue_body(&bad_tag_bytes, now_ms).is_err());
+
+        let mut bad_ver = multi.clone();
+        bad_ver.items[0].version = Some("1.0.0+build.1".into());
+        let bad_ver_bytes = encode_venue_body(&bad_ver).unwrap();
+        assert!(read_venue_body(&bad_ver_bytes, now_ms).is_err());
     }
 }

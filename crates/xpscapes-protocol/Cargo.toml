@@ -7,4 +7,8 @@ description = "Pillar 1 — Offline cryptographic verification & protocol core f
 publish = false
 
 # 100% pure Rust std — zero external dependencies.
+[features]
+# Enables non-constant-time RFC 8032 Ed25519 signing strictly for offline test harnesses.
+test-signing = []
+
 [dependencies]

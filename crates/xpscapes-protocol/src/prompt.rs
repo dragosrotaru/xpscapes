@@ -1,10 +1,12 @@
 //! Signed Prompt Records (`xpscapes-prompt@1`), Prompt ID Derivation, and Strict
 //! Verify-Before-Parse Statement Validation.
 //!
-//! 100% pure Rust `std` with zero external dependencies, matching `@xpscapes/protocol` bit-for-bit:
+//! 100% pure Rust `std` with zero external dependencies, matching
+//! `packages/protocol/src/modules/ecosystem/_domain/prompt.ts` BIT-FOR-BIT:
 //! - `PROMPT_NAMESPACE = "xpscapes-prompt@1"`
-//! - `MAX_PROMPT_RECORD_BYTES = 32 * 1024`, `MAX_PROMPT_TEXT_LEN = 4000`
+//! - `MAX_PROMPT_RECORD_BYTES = 32 KiB`, `MAX_PROMPT_TEXT_LEN = 4000`, `MAX_PROMPT_TAGS = 12`
 //! - `PromptVisibility`: `Private | Circle | Venue` (`"private"`, `"circle"`, `"venue"`)
+//! - `PromptAttachment`: canonical `map@1` `{ release, manifest, project, branch, title?, slug? }`
 //! - `derive_prompt_id`: `"prompt1:" + hex(SHA-256("xpscapes:prompt1\0" || bytes))`
 //! - Strict verify-before-parse SSHSIG (`present: true`, `verified: true`, `meets_human_custody`,
 //!   and `Suite::is_hardware` when `require_hardware == true`).
@@ -17,10 +19,13 @@ use crate::csexp1::{
     c_record, decode_canonical, encode_canonical, read_canonical_record, CanonicalValue,
 };
 use crate::keylog::LogState;
-use crate::pkg::{is_safe_multiline_text, is_safe_text, is_valid_slug, parse_package_ref};
+use crate::pkg::{
+    is_safe_multiline_text, is_safe_single_line_text, is_valid_slug, is_valid_tag,
+    parse_package_ref,
+};
 use crate::release_policy::{signer_at, SignerCheck};
 use crate::sha256::{
-    domain_sha256, is_prefixed_hex64, is_valid_keylog_id, is_valid_sha256_id, is_valid_tree_id,
+    domain_sha256, is_prefixed_hex64, is_valid_keylog_id, is_valid_sha256_id, is_valid_stmt_id,
     statement_id,
 };
 use crate::sshsig::{
@@ -29,14 +34,13 @@ use crate::sshsig::{
 };
 use crate::suites::{meets_human_custody, suite_info, Suite};
 use crate::tree::is_nfc;
-use crate::vault_envelope::{is_cipher_id, is_envelope_id};
 use crate::venue::parse_iso_ms;
 
 pub const PROMPT_NAMESPACE: &str = "xpscapes-prompt@1";
 pub const MAX_PROMPT_RECORD_BYTES: usize = 32 * 1024;
 pub const MAX_PROMPT_TEXT_LEN: usize = 4000;
 pub const MAX_PROMPT_TITLE_LEN: usize = 120;
-pub const MAX_PROMPT_TAGS: usize = 16;
+pub const MAX_PROMPT_TAGS: usize = 12;
 pub const MAX_PROMPT_SKILLS: usize = 16;
 pub const MAX_PROMPT_PACKAGES: usize = 16;
 pub const MAX_PROMPT_CLOCK_SKEW_MS: i64 = 15 * 60 * 1000;
@@ -76,6 +80,17 @@ impl fmt::Display for PromptVisibility {
     }
 }
 
+/// Exact canonical map matching TS `PromptAttachment` in `prompt.ts`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PromptAttachment {
+    pub release: String,
+    pub manifest: String,
+    pub project: String,
+    pub branch: String,
+    pub title: Option<String>,
+    pub slug: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PromptRecord {
     pub v: i64,
@@ -86,7 +101,7 @@ pub struct PromptRecord {
     pub tags: Option<Vec<String>>,
     pub skills: Option<Vec<String>>,
     pub packages: Option<Vec<String>>,
-    pub attachment: Option<String>,
+    pub attachment: Option<PromptAttachment>,
     pub visibility: PromptVisibility,
     pub issued: String,
 }
@@ -160,10 +175,6 @@ pub fn derive_prompt_id(bytes: &[u8]) -> String {
     format!("prompt1:{}", domain_sha256("xpscapes:prompt1", bytes))
 }
 
-fn is_valid_attachment_id(id: &str) -> bool {
-    is_valid_sha256_id(id) || is_cipher_id(id) || is_envelope_id(id) || is_valid_tree_id(id)
-}
-
 fn require_str<'a>(val: &'a CanonicalValue, msg: &str) -> Result<&'a str, PromptError> {
     match val {
         CanonicalValue::Str(s) => {
@@ -185,11 +196,167 @@ fn require_i64(val: &CanonicalValue, msg: &str) -> Result<i64, PromptError> {
     }
 }
 
-/// Encodes a `PromptRecord` into canonical `csexp1` (`map@1`) bytes.
+fn check_single_line(s: &str, field: &str, max_len: usize) -> Result<String, PromptError> {
+    if s.trim().is_empty()
+        || s.encode_utf16().count() > max_len
+        || !is_safe_single_line_text(s)
+    {
+        return Err(PromptError::BadRequest(format!(
+            "{field} must be 1..{max_len} safe characters."
+        )));
+    }
+    if s != s.trim() {
+        return Err(PromptError::BadRequest(format!(
+            "{field} must not have leading or trailing whitespace."
+        )));
+    }
+    Ok(s.to_owned())
+}
+
+fn encode_attachment_csexp(att: &PromptAttachment) -> Result<CanonicalValue, PromptError> {
+    if !is_valid_stmt_id(&att.release) {
+        return Err(PromptError::BadRequest(
+            "prompt attachment.release must be stmt1:<64 hex>.".into(),
+        ));
+    }
+    if !is_valid_sha256_id(&att.manifest) {
+        return Err(PromptError::BadRequest(
+            "prompt attachment.manifest must be sha256:<64 hex>.".into(),
+        ));
+    }
+    let project = check_single_line(&att.project, "prompt attachment.project", 256)?;
+    let branch = check_single_line(&att.branch, "prompt attachment.branch", 256)?;
+    let mut m = BTreeMap::new();
+    m.insert("branch".to_owned(), CanonicalValue::Str(branch));
+    m.insert(
+        "manifest".to_owned(),
+        CanonicalValue::Str(att.manifest.clone()),
+    );
+    m.insert("project".to_owned(), CanonicalValue::Str(project));
+    m.insert(
+        "release".to_owned(),
+        CanonicalValue::Str(att.release.clone()),
+    );
+    if let Some(slug) = &att.slug {
+        if !is_valid_slug(slug) {
+            return Err(PromptError::BadRequest(
+                "prompt attachment.slug must be a valid package slug.".into(),
+            ));
+        }
+        m.insert("slug".to_owned(), CanonicalValue::Str(slug.clone()));
+    }
+    if let Some(title) = &att.title {
+        m.insert(
+            "title".to_owned(),
+            CanonicalValue::Str(check_single_line(title, "prompt attachment.title", 120)?),
+        );
+    }
+    c_record("map@1", m).map_err(|e| PromptError::BadRequest(e.to_string()))
+}
+
+fn decode_attachment_csexp(val: &CanonicalValue) -> Result<PromptAttachment, PromptError> {
+    let rec = read_canonical_record(val, Some("map@1"))
+        .map_err(|_| PromptError::BadRequest("prompt attachment must be a canonical map.".into()))?;
+    const REQUIRED: [&str; 4] = ["release", "manifest", "project", "branch"];
+    const ALLOWED: [&str; 6] = ["release", "manifest", "project", "branch", "title", "slug"];
+    for k in rec.fields.keys() {
+        if !ALLOWED.contains(k) {
+            return Err(PromptError::BadRequest(format!(
+                "Unexpected field in prompt attachment: {k}"
+            )));
+        }
+    }
+    for r in REQUIRED {
+        if !rec.fields.contains_key(r) {
+            return Err(PromptError::BadRequest(format!(
+                "Missing field in prompt attachment: {r}"
+            )));
+        }
+    }
+    let release = require_str(
+        rec.fields["release"],
+        "prompt attachment.release must be stmt1:<64 hex>.",
+    )?;
+    if !is_valid_stmt_id(release) {
+        return Err(PromptError::BadRequest(
+            "prompt attachment.release must be stmt1:<64 hex>.".into(),
+        ));
+    }
+    let manifest = require_str(
+        rec.fields["manifest"],
+        "prompt attachment.manifest must be sha256:<64 hex>.",
+    )?;
+    if !is_valid_sha256_id(manifest) {
+        return Err(PromptError::BadRequest(
+            "prompt attachment.manifest must be sha256:<64 hex>.".into(),
+        ));
+    }
+    let project = check_single_line(
+        require_str(rec.fields["project"], "Invalid prompt attachment.project.")?,
+        "prompt attachment.project",
+        256,
+    )?;
+    let branch = check_single_line(
+        require_str(rec.fields["branch"], "Invalid prompt attachment.branch.")?,
+        "prompt attachment.branch",
+        256,
+    )?;
+    let title = match rec.fields.get("title") {
+        Some(v) => Some(check_single_line(
+            require_str(v, "Invalid prompt attachment.title.")?,
+            "prompt attachment.title",
+            120,
+        )?),
+        None => None,
+    };
+    let slug = match rec.fields.get("slug") {
+        Some(v) => {
+            let s = require_str(v, "Invalid prompt attachment.slug.")?;
+            if !is_valid_slug(s) {
+                return Err(PromptError::BadRequest(
+                    "prompt attachment.slug must be a valid package slug.".into(),
+                ));
+            }
+            Some(s.to_owned())
+        }
+        None => None,
+    };
+    Ok(PromptAttachment {
+        release: release.to_owned(),
+        manifest: manifest.to_owned(),
+        project,
+        branch,
+        title,
+        slug,
+    })
+}
+
+/// Encodes a `PromptRecord` into canonical `csexp1` (`map@1`) bytes matching TS `encodePromptBody` BIT-FOR-BIT.
 pub fn encode_prompt_body(record: &PromptRecord) -> Result<Vec<u8>, PromptError> {
+    if record.v != 1 || record.kind != "prompt" {
+        return Err(PromptError::BadRequest(
+            "Expected v:1 and kind:\"prompt\".".into(),
+        ));
+    }
+    if !is_valid_keylog_id(&record.author) {
+        return Err(PromptError::BadRequest(
+            "prompt author must be keylog1:<64 hex>.".into(),
+        ));
+    }
+    if record.text.trim().is_empty()
+        || record.text.encode_utf16().count() > MAX_PROMPT_TEXT_LEN
+        || !is_safe_multiline_text(&record.text)
+    {
+        return Err(PromptError::BadRequest(format!(
+            "prompt.text must be 1..{MAX_PROMPT_TEXT_LEN} safe characters."
+        )));
+    }
+    let _ = parse_iso_ms(&record.issued, "prompt.issued")
+        .map_err(|e| PromptError::BadRequest(e.message().to_owned()))?;
+
     let mut fields = BTreeMap::new();
     if let Some(att) = &record.attachment {
-        fields.insert("attachment".to_owned(), CanonicalValue::Str(att.clone()));
+        fields.insert("attachment".to_owned(), encode_attachment_csexp(att)?);
     }
     fields.insert(
         "author".to_owned(),
@@ -201,31 +368,74 @@ pub fn encode_prompt_body(record: &PromptRecord) -> Result<Vec<u8>, PromptError>
     );
     fields.insert("kind".to_owned(), CanonicalValue::Str(record.kind.clone()));
     if let Some(pkgs) = &record.packages {
-        fields.insert(
-            "packages".to_owned(),
-            CanonicalValue::List(pkgs.iter().map(|p| CanonicalValue::Str(p.clone())).collect()),
-        );
+        if pkgs.len() > MAX_PROMPT_PACKAGES {
+            return Err(PromptError::BadRequest(format!(
+                "prompt.packages exceeds {MAX_PROMPT_PACKAGES}."
+            )));
+        }
+        let mut seen = BTreeSet::new();
+        let mut list = Vec::with_capacity(pkgs.len());
+        for p in pkgs {
+            parse_package_ref(p).map_err(|e| PromptError::BadRequest(e.message().to_owned()))?;
+            if !seen.insert(p.as_str()) {
+                return Err(PromptError::BadRequest(format!(
+                    "Duplicate reference in prompt.packages: {p}"
+                )));
+            }
+            list.push(CanonicalValue::Str(p.clone()));
+        }
+        fields.insert("packages".to_owned(), CanonicalValue::List(list));
     }
     if let Some(skills) = &record.skills {
-        fields.insert(
-            "skills".to_owned(),
-            CanonicalValue::List(
-                skills
-                    .iter()
-                    .map(|s| CanonicalValue::Str(s.clone()))
-                    .collect(),
-            ),
-        );
+        if skills.len() > MAX_PROMPT_SKILLS {
+            return Err(PromptError::BadRequest(format!(
+                "prompt.skills exceeds {MAX_PROMPT_SKILLS}."
+            )));
+        }
+        let mut seen = BTreeSet::new();
+        let mut list = Vec::with_capacity(skills.len());
+        for s in skills {
+            parse_package_ref(s).map_err(|e| PromptError::BadRequest(e.message().to_owned()))?;
+            if !seen.insert(s.as_str()) {
+                return Err(PromptError::BadRequest(format!(
+                    "Duplicate reference in prompt.skills: {s}"
+                )));
+            }
+            list.push(CanonicalValue::Str(s.clone()));
+        }
+        fields.insert("skills".to_owned(), CanonicalValue::List(list));
     }
     if let Some(tags) = &record.tags {
-        fields.insert(
-            "tags".to_owned(),
-            CanonicalValue::List(tags.iter().map(|t| CanonicalValue::Str(t.clone())).collect()),
-        );
+        if tags.len() > MAX_PROMPT_TAGS {
+            return Err(PromptError::BadRequest(format!(
+                "prompt.tags must be an array of at most {MAX_PROMPT_TAGS} tags."
+            )));
+        }
+        let mut seen = BTreeSet::new();
+        let mut list = Vec::with_capacity(tags.len());
+        for t in tags {
+            if !is_valid_tag(t) {
+                return Err(PromptError::BadRequest(format!(
+                    "Each prompt tag must match /^[a-z0-9][a-z0-9-]{{0,31}}$/: {t}"
+                )));
+            }
+            if !seen.insert(t.as_str()) {
+                return Err(PromptError::BadRequest(format!("Duplicate prompt tag: {t}")));
+            }
+            list.push(CanonicalValue::Str(t.clone()));
+        }
+        fields.insert("tags".to_owned(), CanonicalValue::List(list));
     }
     fields.insert("text".to_owned(), CanonicalValue::Str(record.text.clone()));
     if let Some(title) = &record.title {
-        fields.insert("title".to_owned(), CanonicalValue::Str(title.clone()));
+        fields.insert(
+            "title".to_owned(),
+            CanonicalValue::Str(check_single_line(
+                title,
+                "prompt.title",
+                MAX_PROMPT_TITLE_LEN,
+            )?),
+        );
     }
     fields.insert("v".to_owned(), CanonicalValue::Int(record.v));
     fields.insert(
@@ -234,10 +444,15 @@ pub fn encode_prompt_body(record: &PromptRecord) -> Result<Vec<u8>, PromptError>
     );
 
     let root = c_record("map@1", fields).map_err(|e| PromptError::BadRequest(e.to_string()))?;
-    encode_canonical(&root).map_err(|e| PromptError::BadRequest(e.to_string()))
+    let bytes = encode_canonical(&root).map_err(|e| PromptError::BadRequest(e.to_string()))?;
+    if bytes.len() > MAX_PROMPT_RECORD_BYTES {
+        return Err(PromptError::TooLarge("Prompt record exceeds 32 KiB.".into()));
+    }
+    Ok(bytes)
 }
 
-/// Parses and validates canonical `csexp1` bytes of an `xpscapes-prompt@1` record body.
+/// Parses and validates canonical `csexp1` bytes of an `xpscapes-prompt@1` record body,
+/// matching TS `readPromptBody` BIT-FOR-BIT.
 pub fn read_prompt_body(bytes: &[u8]) -> Result<PromptRecord, PromptError> {
     if bytes.len() > MAX_PROMPT_RECORD_BYTES {
         return Err(PromptError::TooLarge("Prompt record exceeds 32 KiB.".into()));
@@ -276,7 +491,7 @@ pub fn read_prompt_body(bytes: &[u8]) -> Result<PromptRecord, PromptError> {
     for req in REQUIRED {
         if !rec.fields.contains_key(req) {
             return Err(PromptError::BadRequest(format!(
-                "Missing required field in prompt record: {req}"
+                "Missing field in prompt record: {req}"
             )));
         }
     }
@@ -296,44 +511,42 @@ pub fn read_prompt_body(bytes: &[u8]) -> Result<PromptRecord, PromptError> {
         ));
     }
 
-    let title = if let Some(tv) = rec.fields.get("title") {
-        let t = require_str(tv, "prompt title must be a string.")?;
-        if !is_safe_text(t) || t.trim().is_empty() || t.encode_utf16().count() > MAX_PROMPT_TITLE_LEN
-        {
-            return Err(PromptError::BadRequest(format!(
-                "prompt title must be safe single-line text of 1..{MAX_PROMPT_TITLE_LEN} characters."
-            )));
-        }
-        Some(t.trim().to_owned())
-    } else {
-        None
+    let title = match rec.fields.get("title") {
+        Some(tv) => Some(check_single_line(
+            require_str(tv, "prompt.title must be a string.")?,
+            "prompt.title",
+            MAX_PROMPT_TITLE_LEN,
+        )?),
+        None => None,
     };
 
-    let text = require_str(rec.fields["text"], "prompt text must be a string.")?;
+    let text = require_str(rec.fields["text"], "prompt.text must be a string.")?;
     if !is_safe_multiline_text(text)
         || text.trim().is_empty()
         || text.encode_utf16().count() > MAX_PROMPT_TEXT_LEN
     {
         return Err(PromptError::BadRequest(format!(
-            "prompt text must be safe text of 1..{MAX_PROMPT_TEXT_LEN} characters."
+            "prompt.text must be 1..{MAX_PROMPT_TEXT_LEN} safe characters."
         )));
     }
 
     let tags = if let Some(tv) = rec.fields.get("tags") {
         let CanonicalValue::List(list) = tv else {
-            return Err(PromptError::BadRequest("prompt tags must be a list.".into()));
+            return Err(PromptError::BadRequest("prompt.tags must be a list.".into()));
         };
         if list.len() > MAX_PROMPT_TAGS {
             return Err(PromptError::BadRequest(format!(
-                "prompt tags exceeds maximum of {MAX_PROMPT_TAGS}."
+                "prompt.tags must be an array of at most {MAX_PROMPT_TAGS} tags."
             )));
         }
         let mut seen = BTreeSet::new();
         let mut out = Vec::with_capacity(list.len());
         for item in list {
             let s = require_str(item, "Every prompt tag must be a string.")?;
-            if !is_valid_slug(s) {
-                return Err(PromptError::BadRequest(format!("Invalid prompt tag: {s}")));
+            if !is_valid_tag(s) {
+                return Err(PromptError::BadRequest(format!(
+                    "Each prompt tag must match /^[a-z0-9][a-z0-9-]{{0,31}}$/: {s}"
+                )));
             }
             if !seen.insert(s) {
                 return Err(PromptError::BadRequest(format!("Duplicate prompt tag: {s}")));
@@ -348,12 +561,12 @@ pub fn read_prompt_body(bytes: &[u8]) -> Result<PromptRecord, PromptError> {
     let skills = if let Some(sv) = rec.fields.get("skills") {
         let CanonicalValue::List(list) = sv else {
             return Err(PromptError::BadRequest(
-                "prompt skills must be a list.".into(),
+                "prompt.skills must be a list.".into(),
             ));
         };
         if list.len() > MAX_PROMPT_SKILLS {
             return Err(PromptError::BadRequest(format!(
-                "prompt skills exceeds maximum of {MAX_PROMPT_SKILLS}."
+                "prompt.skills exceeds maximum of {MAX_PROMPT_SKILLS}."
             )));
         }
         let mut seen = BTreeSet::new();
@@ -363,7 +576,7 @@ pub fn read_prompt_body(bytes: &[u8]) -> Result<PromptRecord, PromptError> {
             parse_package_ref(s).map_err(|e| PromptError::BadRequest(e.message().to_owned()))?;
             if !seen.insert(s) {
                 return Err(PromptError::BadRequest(format!(
-                    "Duplicate prompt skill reference: {s}"
+                    "Duplicate reference in prompt.skills: {s}"
                 )));
             }
             out.push(s.to_owned());
@@ -376,12 +589,12 @@ pub fn read_prompt_body(bytes: &[u8]) -> Result<PromptRecord, PromptError> {
     let packages = if let Some(pv) = rec.fields.get("packages") {
         let CanonicalValue::List(list) = pv else {
             return Err(PromptError::BadRequest(
-                "prompt packages must be a list.".into(),
+                "prompt.packages must be a list.".into(),
             ));
         };
         if list.len() > MAX_PROMPT_PACKAGES {
             return Err(PromptError::BadRequest(format!(
-                "prompt packages exceeds maximum of {MAX_PROMPT_PACKAGES}."
+                "prompt.packages exceeds maximum of {MAX_PROMPT_PACKAGES}."
             )));
         }
         let mut seen = BTreeSet::new();
@@ -391,7 +604,7 @@ pub fn read_prompt_body(bytes: &[u8]) -> Result<PromptRecord, PromptError> {
             parse_package_ref(s).map_err(|e| PromptError::BadRequest(e.message().to_owned()))?;
             if !seen.insert(s) {
                 return Err(PromptError::BadRequest(format!(
-                    "Duplicate prompt package reference: {s}"
+                    "Duplicate reference in prompt.packages: {s}"
                 )));
             }
             out.push(s.to_owned());
@@ -401,22 +614,15 @@ pub fn read_prompt_body(bytes: &[u8]) -> Result<PromptRecord, PromptError> {
         None
     };
 
-    let attachment = if let Some(av) = rec.fields.get("attachment") {
-        let a = require_str(av, "prompt attachment must be a content digest ID.")?;
-        if !is_valid_attachment_id(a) {
-            return Err(PromptError::BadRequest(
-                "prompt attachment must be sha256:/cipher1:/env1:/tree1:<64 hex>.".into(),
-            ));
-        }
-        Some(a.to_owned())
-    } else {
-        None
+    let attachment = match rec.fields.get("attachment") {
+        Some(av) => Some(decode_attachment_csexp(av)?),
+        None => None,
     };
 
     let vis_str = require_str(rec.fields["visibility"], "Invalid prompt visibility.")?;
     let visibility = PromptVisibility::parse(vis_str).ok_or_else(|| {
         PromptError::BadRequest(format!(
-            "prompt visibility must be private, circle, or venue (got {vis_str})."
+            "prompt.visibility must be \"private\", \"circle\", or \"venue\" (got {vis_str})."
         ))
     })?;
 
@@ -593,7 +799,11 @@ mod tests {
     }
 
     #[test]
-    fn prompt_roundtrip_id_derivation_and_rejections() {
+    fn prompt_roundtrip_attachment_tab_rejection_and_passkey_rejection() {
+        use crate::keylog::VerifiedKeylogEntry;
+        use crate::keylog_form::KeylogEntry;
+        use crate::sshsig::WEBAUTHN_SK_P256;
+
         let rec = PromptRecord {
             v: 1,
             kind: "prompt".into(),
@@ -603,7 +813,14 @@ mod tests {
             tags: Some(vec!["ambient".into(), "lighting".into()]),
             skills: Some(vec!["@studio/pal-author".into()]),
             packages: Some(vec![format!("pkg1:{}", "b".repeat(64))]),
-            attachment: Some(format!("sha256:{}", "c".repeat(64))),
+            attachment: Some(PromptAttachment {
+                release: format!("stmt1:{}", "c".repeat(64)),
+                manifest: format!("sha256:{}", "d".repeat(64)),
+                project: "first-light".into(),
+                branch: "main".into(),
+                title: Some("First Light".into()),
+                slug: Some("first-light".into()),
+            }),
             visibility: PromptVisibility::Venue,
             issued: "2026-06-01T00:00:00Z".into(),
         };
@@ -612,31 +829,77 @@ mod tests {
         assert!(is_prompt_id(&pid));
         assert_eq!(read_prompt_body(&bytes).unwrap(), rec);
 
-        // Text > 4000 chars rejected
-        let mut too_long = rec.clone();
-        too_long.text = "a".repeat(MAX_PROMPT_TEXT_LEN + 1);
-        let long_bytes = encode_prompt_body(&too_long).unwrap();
-        assert!(read_prompt_body(&long_bytes).is_err());
+        // Tabs `\t` MUST be rejected in prompt.text (only `\n` allowed)!
+        let mut with_tab = rec.clone();
+        with_tab.text = "Hello\tworld".into();
+        assert!(encode_prompt_body(&with_tab).is_err());
 
-        // Bidi control char in text rejected
-        let mut bidi = rec.clone();
-        bidi.text = "Hello \u{202E}world".into();
-        let bidi_bytes = encode_prompt_body(&bidi).unwrap();
-        assert!(read_prompt_body(&bidi_bytes).is_err());
+        // > 12 tags MUST be rejected!
+        let mut too_many_tags = rec.clone();
+        too_many_tags.tags = Some((0..13).map(|i| format!("tag-{i}")).collect());
+        assert!(encode_prompt_body(&too_many_tags).is_err());
 
-        // Verify-before-parse rejects tampered bytes with 403
-        let bad_stmt = SignedPromptStatement {
-            record_bytes_base64: encode_base64(b"NOT_CANONICAL_CSEXP1"),
+        // Leading/trailing whitespace in title MUST be rejected!
+        let mut padded_title = rec.clone();
+        padded_title.title = Some(" Padded ".into());
+        assert!(encode_prompt_body(&padded_title).is_err());
+
+        // Passkey rejected under require_hardware = true AND under mixed-log meets_human_custody!
+        let now_ms = parse_iso_ms("2026-06-02T00:00:00Z", "now").unwrap();
+        let passkey_line = "webauthn-sk-ecdsa-sha2-nistp256@openssh.com AAAAK3dlYmF1dGhuLXNrLWVjZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAAAIbmlzdHAyNTYAAABBBMN7+8UWMwhWcBl6P489tu0oqK4OIo4AkLdqDTbFzz884bw6zfNzTYZVr2aaLJ5//8Fnyw+hDWK6HA/OORVZu4MAAAAJbG9jYWxob3N0".to_owned();
+        let hw_line = "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAILASgAxPPax8/ZUcmlai2vQ7dvWk0X6eMQNXTT3K1asMAAAADHNzaDp4cHNjYXBlcw==".to_owned();
+        let mut log = LogState {
+            person: rec.author.clone(),
+            head: rec.author.clone(),
+            entries: vec![VerifiedKeylogEntry {
+                id: rec.author.clone(),
+                entry: KeylogEntry {
+                    v: 2,
+                    kind: "inception".into(),
+                    seq: 0,
+                    previous: None,
+                    devices: vec![passkey_line.clone()],
+                    next: vec![],
+                    suites: vec![],
+                    reveals: None,
+                    retain: vec![],
+                    next_threshold: None,
+                    next_required_suites: None,
+                    guardians: None,
+                    guardian_signers: None,
+                    attestations: None,
+                    anchors: None,
+                },
+            }],
+            ever_had_guardians: false,
+            attested_devices: BTreeSet::new(),
+            unrecognized_attestations: BTreeSet::new(),
+        };
+        let stmt = SignedPromptStatement {
+            record_bytes_base64: encode_base64(&bytes),
             signer: PromptSigner {
-                key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl"
-                    .into(),
-                keylog: sample_author(),
-                signature: "-----BEGIN SSH SIGNATURE-----\nAAAA\n-----END SSH SIGNATURE-----"
-                    .into(),
+                key: passkey_line.clone(),
+                keylog: rec.author.clone(),
+                signature: "dummy".into(),
             },
         };
-        let now_ms = parse_iso_ms("2026-06-02T00:00:00Z", "now").unwrap();
-        let err = verify_signed_prompt_statement(&bad_stmt, now_ms, true, |_| None).unwrap_err();
+        let pre = PreVerifiedPrompt {
+            record_bytes: bytes,
+            normalized_key: passkey_line,
+            pub_key: PublicKey {
+                key_type: WEBAUTHN_SK_P256.into(),
+                blob: vec![],
+            },
+        };
+        let err = validate_verified_prompt_bytes(&stmt, &pre, now_ms, true, |_| Some(log.clone()))
+            .unwrap_err();
         assert_eq!(err.http_status(), 403);
+        assert!(err.message().contains("hardware-backed"));
+
+        log.entries[0].entry.devices.push(hw_line);
+        let err2 =
+            validate_verified_prompt_bytes(&stmt, &pre, now_ms, false, |_| Some(log)).unwrap_err();
+        assert_eq!(err2.http_status(), 403);
+        assert!(err2.message().contains("human custody"));
     }
 }

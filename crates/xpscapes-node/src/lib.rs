@@ -28,10 +28,12 @@ use xpscapes_protocol::keylog::{verify_log, LogState, SignedKeylogEntry};
 use xpscapes_protocol::pkg::{
     is_package_id, read_package_record, validate_verified_pkg_bytes, verify_pkg_signature_only,
     PackageKind, PackageSigner, PreviousPackage, SignedPackageStatement, VerifiedPackageStatement,
+    MAX_PKG_STATEMENT_JSON_BYTES,
 };
 use xpscapes_protocol::prompt::{
     read_prompt_body, validate_verified_prompt_bytes, verify_prompt_signature_only, PromptSigner,
     PromptVisibility, SignedPromptStatement, VerifiedPromptStatement,
+    MAX_PROMPT_STATEMENT_JSON_BYTES,
 };
 use xpscapes_protocol::release_policy::{compare_logs, signer_at, LogRelation, SignerCheck};
 use xpscapes_protocol::sha256::{is_valid_keylog_id, sha256, statement_id, to_hex};
@@ -61,6 +63,14 @@ const MAX_VAULT_AUTH_HEADER_BYTES: usize = 128 * 1024;
 const MAX_VAULT_PUT_RECORD_BYTES: usize = 64 * 1024;
 const MAX_VAULT_BATCH_IDS: usize = 128;
 const MAX_VAULT_LEASE_MS: i64 = 60 * 60 * 1000;
+const MAX_STORED_PACKAGES: usize = 1024;
+const MAX_STORED_PROMPTS: usize = 4096;
+const DEFAULT_LIST_LIMIT: usize = 256;
+const MAX_LIST_LIMIT: usize = 256;
+const MAX_PERSISTED_PKG_FILE_BYTES: usize = 16 * 1024 * 1024;
+const MAX_PERSISTED_PROMPT_FILE_BYTES: usize = 128 * 1024;
+const MAX_PERSISTED_IDENTITY_FILE_BYTES: usize = 2 * 1024 * 1024;
+const MAX_PERSISTED_VENUE_FILE_BYTES: usize = 16 * 1024 * 1024;
 
 static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
@@ -757,7 +767,14 @@ fn route_request(req: &HttpRequest, state: &Arc<RwLock<NodeState>>) -> HttpRespo
         ("POST", "/api/v1/prompts") => handle_prompt_publish(&req.body, state),
         _ => {
             if let Some(rest) = req.path.strip_prefix("/api/v1/packages/") {
-                if !rest.contains('/') && req.method == "GET" {
+                if let Some(raw_id) = rest.strip_suffix("/history") {
+                    if req.method == "GET" {
+                        return match decode_percent(raw_id) {
+                            Ok(id) => handle_package_history(&id, state),
+                            Err((s, m)) => HttpResponse::error(s, &m),
+                        };
+                    }
+                } else if !rest.contains('/') && req.method == "GET" {
                     return match decode_percent(rest) {
                         Ok(id) => handle_package_get(&id, state),
                         Err((s, m)) => HttpResponse::error(s, &m),
@@ -1282,24 +1299,47 @@ fn serialize_string_array_json(items: &[String]) -> String {
     out
 }
 
+fn parse_list_limit(params: &BTreeMap<String, String>) -> Result<usize, (u16, String)> {
+    match params.get("limit").filter(|s| !s.is_empty()) {
+        Some(raw) => {
+            let n = raw
+                .parse::<usize>()
+                .map_err(|_| (400, "Invalid limit query parameter.".to_owned()))?;
+            if !(1..=MAX_LIST_LIMIT).contains(&n) {
+                return Err((
+                    400,
+                    format!("limit must be between 1 and {MAX_LIST_LIMIT}."),
+                ));
+            }
+            Ok(n)
+        }
+        None => Ok(DEFAULT_LIST_LIMIT),
+    }
+}
+
 fn serialize_package_item_json(stored: &StoredPackage) -> String {
     let tip = &stored.tip;
     let b = &tip.record.body;
-    let tags_json = serialize_string_array_json(b.tags.as_deref().unwrap_or(&[]));
+    let m = &b.manifest;
+    let tags_json = serialize_string_array_json(m.tags.as_deref().unwrap_or(&[]));
+    let archive_json = b
+        .archive_digest
+        .as_deref()
+        .map(|d| format!("\"{}\"", escape_json(d)))
+        .unwrap_or_else(|| "null".into());
     format!(
-        "{{\"id\":\"{}\",\"package\":\"{}\",\"name\":\"{}\",\"kind\":\"{}\",\"version\":\"{}\",\"title\":\"{}\",\"description\":\"{}\",\"runtime\":\"{}\",\"license\":\"{}\",\"author\":\"{}\",\"tree\":\"{}\",\"manifest\":\"{}\",\"tags\":{tags_json},\"sequence\":{},\"historyCount\":{},\"issued\":\"{}\",\"statement\":{{\"recordBytesBase64\":\"{}\",\"signer\":{{\"key\":\"{}\",\"keylog\":\"{}\",\"signature\":\"{}\"}}}}}}",
+        "{{\"id\":\"{}\",\"package\":\"{}\",\"name\":\"{}\",\"kind\":\"{}\",\"version\":\"{}\",\"title\":\"{}\",\"description\":\"{}\",\"runtime\":\"{}\",\"license\":\"{}\",\"author\":\"{}\",\"tree\":\"{}\",\"archiveDigest\":{archive_json},\"tags\":{tags_json},\"sequence\":{},\"historyCount\":{},\"issued\":\"{}\",\"statement\":{{\"recordBytesBase64\":\"{}\",\"signer\":{{\"key\":\"{}\",\"keylog\":\"{}\",\"signature\":\"{}\"}}}}}}",
         escape_json(&tip.id),
         escape_json(&tip.record.package),
-        escape_json(&b.name),
-        escape_json(b.package_kind.as_str()),
-        escape_json(&b.version),
-        escape_json(&b.title),
-        escape_json(&b.description),
-        escape_json(b.runtime.as_str()),
-        escape_json(&b.license),
+        escape_json(&m.name),
+        escape_json(m.kind.as_str()),
+        escape_json(&m.version),
+        escape_json(&m.title),
+        escape_json(&m.description),
+        escape_json(m.runtime.as_str()),
+        escape_json(&m.license),
         escape_json(&b.author),
         escape_json(&b.tree),
-        escape_json(&b.manifest),
         b.sequence,
         stored.history.len(),
         escape_json(&b.issued),
@@ -1334,6 +1374,10 @@ fn handle_packages_list(query: &str, state: &Arc<RwLock<NodeState>>) -> HttpResp
         Ok(p) => p,
         Err((s, m)) => return HttpResponse::error(s, &m),
     };
+    let limit = match parse_list_limit(&params) {
+        Ok(n) => n,
+        Err((s, m)) => return HttpResponse::error(s, &m),
+    };
     let kind_filter = match params.get("kind").filter(|s| !s.is_empty()) {
         Some(raw) => match PackageKind::parse(raw) {
             Some(k) => Some(k),
@@ -1357,16 +1401,19 @@ fn handle_packages_list(query: &str, state: &Arc<RwLock<NodeState>>) -> HttpResp
     };
 
     let mut arr = String::from("[");
-    let mut first = true;
+    let mut emitted = 0usize;
     for stored in st.packages.values() {
-        let b = &stored.tip.record.body;
+        if emitted >= limit {
+            break;
+        }
+        let m = &stored.tip.record.body.manifest;
         if let Some(k) = kind_filter {
-            if b.package_kind != k {
+            if m.kind != k {
                 continue;
             }
         }
         if let Some(ref tag) = tag_filter {
-            let has_tag = b
+            let has_tag = m
                 .tags
                 .as_deref()
                 .unwrap_or(&[])
@@ -1377,11 +1424,11 @@ fn handle_packages_list(query: &str, state: &Arc<RwLock<NodeState>>) -> HttpResp
             }
         }
         if let Some(ref q) = q_filter {
-            let in_meta = b.name.to_ascii_lowercase().contains(q)
-                || b.title.to_ascii_lowercase().contains(q)
-                || b.description.to_ascii_lowercase().contains(q)
-                || b.attribution.author.to_ascii_lowercase().contains(q)
-                || b.tags
+            let in_meta = m.name.to_ascii_lowercase().contains(q)
+                || m.title.to_ascii_lowercase().contains(q)
+                || m.description.to_ascii_lowercase().contains(q)
+                || m.attribution.author.to_ascii_lowercase().contains(q)
+                || m.tags
                     .as_deref()
                     .unwrap_or(&[])
                     .iter()
@@ -1390,10 +1437,10 @@ fn handle_packages_list(query: &str, state: &Arc<RwLock<NodeState>>) -> HttpResp
                 continue;
             }
         }
-        if !first {
+        if emitted > 0 {
             arr.push(',');
         }
-        first = false;
+        emitted += 1;
         arr.push_str(&serialize_package_item_json(stored));
     }
     arr.push(']');
@@ -1413,7 +1460,32 @@ fn handle_package_get(pkg_id: &str, state: &Arc<RwLock<NodeState>>) -> HttpRespo
     HttpResponse::json(200, serialize_package_item_json(stored))
 }
 
+fn handle_package_history(pkg_id: &str, state: &Arc<RwLock<NodeState>>) -> HttpResponse {
+    if !is_package_id(pkg_id) {
+        return HttpResponse::error(400, "Invalid package ID (expected pkg1:<64 hex>).");
+    }
+    let Ok(st) = state.read() else {
+        return HttpResponse::error(500, "Internal server error.");
+    };
+    let Some(stored) = st.packages.get(pkg_id) else {
+        return HttpResponse::error(404, "Package history is not available.");
+    };
+    let arr = serialize_package_history_json(&stored.history);
+    HttpResponse::json(
+        200,
+        format!(
+            "{{\"package\":\"{}\",\"tip\":\"{}\",\"historyCount\":{},\"history\":{arr},\"nextCursor\":null}}",
+            escape_json(pkg_id),
+            escape_json(&stored.tip.id),
+            stored.history.len(),
+        ),
+    )
+}
+
 fn handle_package_publish(body: &[u8], state: &Arc<RwLock<NodeState>>) -> HttpResponse {
+    if body.len() > MAX_PKG_STATEMENT_JSON_BYTES {
+        return HttpResponse::error(413, "Package statement payload exceeds limit.");
+    }
     let Ok(text) = std::str::from_utf8(body) else {
         return HttpResponse::error(400, "Package statement must be UTF-8 JSON.");
     };
@@ -1458,15 +1530,20 @@ fn handle_package_publish(body: &[u8], state: &Arc<RwLock<NodeState>>) -> HttpRe
     };
     let now_ms = now_unix_ms();
 
-    let (pkg_id, stmt_id, name, version, sequence, history_snapshot, data_dir) = {
+    let (pkg_id, stmt_id, name, version, sequence, history_len) = {
         let Ok(mut st) = state.write() else {
             return HttpResponse::error(500, "Internal server error.");
         };
+        if !st.packages.contains_key(&decoded_preview.package)
+            && st.packages.len() >= MAX_STORED_PACKAGES
+        {
+            return HttpResponse::error(503, "Node package capacity reached.");
+        }
         let require_hw = st.config.require_hardware;
         let prev = st.packages.get(&decoded_preview.package).map(|existing| PreviousPackage {
             id: existing.tip.id.clone(),
             package: existing.tip.record.package.clone(),
-            name: existing.tip.record.body.name.clone(),
+            name: existing.tip.record.body.manifest.name.clone(),
             sequence: existing.tip.record.body.sequence,
             author: existing.tip.record.body.author.clone(),
         });
@@ -1484,36 +1561,41 @@ fn handle_package_publish(body: &[u8], state: &Arc<RwLock<NodeState>>) -> HttpRe
 
         let pkg_id = verified.record.package.clone();
         let stmt_id = verified.id.clone();
-        let name = verified.record.body.name.clone();
-        let version = verified.record.body.version.clone();
+        let name = verified.record.body.manifest.name.clone();
+        let version = verified.record.body.manifest.version.clone();
         let sequence = verified.record.body.sequence;
-        let entry = st
-            .packages
-            .entry(pkg_id.clone())
-            .or_insert_with(|| StoredPackage {
-                tip: verified.clone(),
-                history: Vec::new(),
-            });
-        entry.tip = verified.clone();
-        entry.history.push(verified);
-        (
-            pkg_id,
-            stmt_id,
-            name,
-            version,
-            sequence,
-            entry.history.clone(),
-            st.config.data_dir.clone(),
-        )
-    };
 
-    // Persist package history atomically (`0600`) outside the write lock.
-    if let Some(hex) = pkg_id.strip_prefix("pkg1:") {
-        if let Ok(path) = safe_data_join(&data_dir, &["packages", &format!("{hex}.json")]) {
-            let payload = serialize_package_history_json(&history_snapshot);
-            let _ = write_atomic_0600(&path, payload.as_bytes());
+        let mut next_history = st
+            .packages
+            .get(&pkg_id)
+            .map(|e| e.history.clone())
+            .unwrap_or_default();
+        next_history.push(verified.clone());
+
+        // Persist atomically (`0600`) BEFORE committing in-memory mutation (linearizable, zero lost errors!).
+        let Some(hex) = pkg_id.strip_prefix("pkg1:") else {
+            return HttpResponse::error(500, "Internal server error.");
+        };
+        let path = match safe_data_join(&st.config.data_dir, &["packages", &format!("{hex}.json")])
+        {
+            Ok(p) => p,
+            Err(_) => return HttpResponse::error(500, "Failed to resolve package storage path."),
+        };
+        let payload = serialize_package_history_json(&next_history);
+        if let Err(e) = write_atomic_0600(&path, payload.as_bytes()) {
+            return HttpResponse::error(500, &format!("Failed to persist package: {e}"));
         }
-    }
+
+        let history_len = next_history.len();
+        st.packages.insert(
+            pkg_id.clone(),
+            StoredPackage {
+                tip: verified,
+                history: next_history,
+            },
+        );
+        (pkg_id, stmt_id, name, version, sequence, history_len)
+    };
 
     HttpResponse::json(
         201,
@@ -1524,7 +1606,7 @@ fn handle_package_publish(body: &[u8], state: &Arc<RwLock<NodeState>>) -> HttpRe
             escape_json(&name),
             escape_json(&version),
             sequence,
-            history_snapshot.len(),
+            history_len,
         ),
     )
 }
@@ -1536,11 +1618,24 @@ fn serialize_prompt_item_json(verified: &VerifiedPromptStatement) -> String {
         .as_deref()
         .map(|t| format!("\"{}\"", escape_json(t)))
         .unwrap_or_else(|| "null".into());
-    let attachment_json = r
-        .attachment
-        .as_deref()
-        .map(|a| format!("\"{}\"", escape_json(a)))
-        .unwrap_or_else(|| "null".into());
+    let attachment_json = match &r.attachment {
+        Some(att) => {
+            let mut fields = vec![
+                format!("\"release\":\"{}\"", escape_json(&att.release)),
+                format!("\"manifest\":\"{}\"", escape_json(&att.manifest)),
+                format!("\"project\":\"{}\"", escape_json(&att.project)),
+                format!("\"branch\":\"{}\"", escape_json(&att.branch)),
+            ];
+            if let Some(t) = &att.title {
+                fields.push(format!("\"title\":\"{}\"", escape_json(t)));
+            }
+            if let Some(s) = &att.slug {
+                fields.push(format!("\"slug\":\"{}\"", escape_json(s)));
+            }
+            format!("{{{}}}", fields.join(","))
+        }
+        None => "null".into(),
+    };
     let tags_json = serialize_string_array_json(r.tags.as_deref().unwrap_or(&[]));
     let skills_json = serialize_string_array_json(r.skills.as_deref().unwrap_or(&[]));
     let packages_json = serialize_string_array_json(r.packages.as_deref().unwrap_or(&[]));
@@ -1564,6 +1659,10 @@ fn handle_prompts_list(query: &str, state: &Arc<RwLock<NodeState>>) -> HttpRespo
         Ok(p) => p,
         Err((s, m)) => return HttpResponse::error(s, &m),
     };
+    let limit = match parse_list_limit(&params) {
+        Ok(n) => n,
+        Err((s, m)) => return HttpResponse::error(s, &m),
+    };
     let tag_filter = params
         .get("tag")
         .filter(|s| !s.is_empty())
@@ -1585,9 +1684,11 @@ fn handle_prompts_list(query: &str, state: &Arc<RwLock<NodeState>>) -> HttpRespo
         return HttpResponse::error(500, "Internal server error.");
     };
     let mut arr = String::from("[");
-    let mut first = true;
+    let mut emitted = 0usize;
     for verified in st.prompts.values() {
-        // Defense in depth: never expose private prompts on public endpoint.
+        if emitted >= limit {
+            break;
+        }
         if verified.record.visibility == PromptVisibility::Private {
             continue;
         }
@@ -1608,10 +1709,10 @@ fn handle_prompts_list(query: &str, state: &Arc<RwLock<NodeState>>) -> HttpRespo
                 continue;
             }
         }
-        if !first {
+        if emitted > 0 {
             arr.push(',');
         }
-        first = false;
+        emitted += 1;
         arr.push_str(&serialize_prompt_item_json(verified));
     }
     arr.push(']');
@@ -1619,6 +1720,9 @@ fn handle_prompts_list(query: &str, state: &Arc<RwLock<NodeState>>) -> HttpRespo
 }
 
 fn handle_prompt_publish(body: &[u8], state: &Arc<RwLock<NodeState>>) -> HttpResponse {
+    if body.len() > MAX_PROMPT_STATEMENT_JSON_BYTES {
+        return HttpResponse::error(413, "Prompt statement payload exceeds limit.");
+    }
     let Ok(text) = std::str::from_utf8(body) else {
         return HttpResponse::error(400, "Prompt statement must be UTF-8 JSON.");
     };
@@ -1669,7 +1773,7 @@ fn handle_prompt_publish(body: &[u8], state: &Arc<RwLock<NodeState>>) -> HttpRes
     }
 
     let now_ms = now_unix_ms();
-    let (status, verified, data_dir) = {
+    let (status, verified) = {
         let Ok(mut st) = state.write() else {
             return HttpResponse::error(500, "Internal server error.");
         };
@@ -1686,28 +1790,36 @@ fn handle_prompt_publish(body: &[u8], state: &Arc<RwLock<NodeState>>) -> HttpRes
         };
         let existed = st.prompts.contains_key(&verified.prompt_id);
         if !existed {
+            if st.prompts.len() >= MAX_STORED_PROMPTS {
+                return HttpResponse::error(503, "Node prompt capacity reached.");
+            }
+            let Some(hex) = verified.prompt_id.strip_prefix("prompt1:") else {
+                return HttpResponse::error(500, "Internal server error.");
+            };
+            let path =
+                match safe_data_join(&st.config.data_dir, &["prompts", &format!("{hex}.json")]) {
+                    Ok(p) => p,
+                    Err(_) => {
+                        return HttpResponse::error(500, "Failed to resolve prompt storage path.");
+                    }
+                };
+            let payload = format!(
+                "{{\"id\":\"{}\",\"statement\":{{\"recordBytesBase64\":\"{}\",\"signer\":{{\"key\":\"{}\",\"keylog\":\"{}\",\"signature\":\"{}\"}}}}}}",
+                escape_json(&verified.id),
+                escape_json(&verified.statement.record_bytes_base64),
+                escape_json(&verified.statement.signer.key),
+                escape_json(&verified.statement.signer.keylog),
+                escape_json(&verified.statement.signer.signature),
+            );
+            if let Err(e) = write_atomic_0600(&path, payload.as_bytes()) {
+                return HttpResponse::error(500, &format!("Failed to persist prompt: {e}"));
+            }
             st.prompts
                 .insert(verified.prompt_id.clone(), verified.clone());
         }
         let status = if existed { 200u16 } else { 201u16 };
-        (status, verified, st.config.data_dir.clone())
+        (status, verified)
     };
-
-    if status == 201 {
-        if let Some(hex) = verified.prompt_id.strip_prefix("prompt1:") {
-            if let Ok(path) = safe_data_join(&data_dir, &["prompts", &format!("{hex}.json")]) {
-                let payload = format!(
-                    "{{\"id\":\"{}\",\"statement\":{{\"recordBytesBase64\":\"{}\",\"signer\":{{\"key\":\"{}\",\"keylog\":\"{}\",\"signature\":\"{}\"}}}}}}",
-                    escape_json(&verified.id),
-                    escape_json(&verified.statement.record_bytes_base64),
-                    escape_json(&verified.statement.signer.key),
-                    escape_json(&verified.statement.signer.keylog),
-                    escape_json(&verified.statement.signer.signature),
-                );
-                let _ = write_atomic_0600(&path, payload.as_bytes());
-            }
-        }
-    }
 
     HttpResponse::json(
         status,
@@ -2022,18 +2134,38 @@ fn handle_vault_put(
     )
 }
 
+/// Bounded, symlink-rejecting file reader for startup persistence reload.
+fn read_persisted_json_bounded(path: &Path, max_bytes: usize) -> Option<String> {
+    let lmeta = fs::symlink_metadata(path).ok()?;
+    if lmeta.file_type().is_symlink() || !lmeta.is_file() || lmeta.len() > max_bytes as u64 {
+        return None;
+    }
+    let file = fs::File::open(path).ok()?;
+    let fmeta = file.metadata().ok()?;
+    if !fmeta.is_file() {
+        return None;
+    }
+    let mut buf = Vec::with_capacity((fmeta.len() as usize).min(max_bytes).min(65_536));
+    let mut limited = file.take((max_bytes as u64).saturating_add(1));
+    limited.read_to_end(&mut buf).ok()?;
+    if buf.len() > max_bytes {
+        return None;
+    }
+    String::from_utf8(buf).ok()
+}
+
 fn load_persisted_identities(data_dir: &Path) -> Result<BTreeMap<String, LogState>, NodeError> {
     let dir = safe_data_join(data_dir, &["identities"])?;
     let mut out = BTreeMap::new();
     let Ok(rd) = fs::read_dir(&dir) else {
         return Ok(out);
     };
-    for ent in rd.flatten() {
+    for ent in rd.flatten().take(4096) {
         let path = ent.path();
         if path.extension().and_then(|e| e.to_str()) != Some("json") {
             continue;
         }
-        if let Ok(raw) = fs::read_to_string(&path) {
+        if let Some(raw) = read_persisted_json_bounded(&path, MAX_PERSISTED_IDENTITY_FILE_BYTES) {
             if let Ok(val) = parse_json(&raw) {
                 if let Ok(entries) = parse_keylog_entries_from_json(&val) {
                     if let Ok(state) = verify_log(&entries) {
@@ -2059,12 +2191,12 @@ fn load_persisted_venues(
         return out;
     };
     let now_ms = now_unix_ms();
-    for ent in rd.flatten() {
+    for ent in rd.flatten().take(1024) {
         let path = ent.path();
         if path.extension().and_then(|e| e.to_str()) != Some("json") {
             continue;
         }
-        let Ok(raw) = fs::read_to_string(&path) else {
+        let Some(raw) = read_persisted_json_bounded(&path, MAX_PERSISTED_VENUE_FILE_BYTES) else {
             continue;
         };
         let Ok(JsonValue::Array(items)) = parse_json(&raw) else {
@@ -2150,12 +2282,12 @@ fn load_persisted_packages(
         return out;
     };
     let now_ms = now_unix_ms();
-    for ent in rd.flatten() {
+    for ent in rd.flatten().take(MAX_STORED_PACKAGES) {
         let path = ent.path();
         if path.extension().and_then(|e| e.to_str()) != Some("json") {
             continue;
         }
-        let Ok(raw) = fs::read_to_string(&path) else {
+        let Some(raw) = read_persisted_json_bounded(&path, MAX_PERSISTED_PKG_FILE_BYTES) else {
             continue;
         };
         let Ok(JsonValue::Array(items)) = parse_json(&raw) else {
@@ -2194,7 +2326,7 @@ fn load_persisted_packages(
             let prev = chain.last().map(|p| PreviousPackage {
                 id: p.id.clone(),
                 package: p.record.package.clone(),
-                name: p.record.body.name.clone(),
+                name: p.record.body.manifest.name.clone(),
                 sequence: p.record.body.sequence,
                 author: p.record.body.author.clone(),
             });
@@ -2243,12 +2375,12 @@ fn load_persisted_prompts(
         return out;
     };
     let now_ms = now_unix_ms();
-    for ent in rd.flatten() {
+    for ent in rd.flatten().take(MAX_STORED_PROMPTS) {
         let path = ent.path();
         if path.extension().and_then(|e| e.to_str()) != Some("json") {
             continue;
         }
-        let Ok(raw) = fs::read_to_string(&path) else {
+        let Some(raw) = read_persisted_json_bounded(&path, MAX_PERSISTED_PROMPT_FILE_BYTES) else {
             continue;
         };
         let Ok(val) = parse_json(&raw) else {
@@ -2719,10 +2851,12 @@ mod tests {
     #[test]
     fn packages_and_prompts_publish_filter_refuse_private_and_persist_across_restart() {
         use xpscapes_protocol::pkg::{
-            encode_package_record, PackageAttribution, PackageRecordBody, PackageRuntime,
-            PKG_NAMESPACE,
+            encode_package_record, PackageAttribution, PackageManifest, PackageRecordBody,
+            PackageRuntime, PKG_FORMAT, PKG_NAMESPACE,
         };
-        use xpscapes_protocol::prompt::{encode_prompt_body, PromptRecord, PROMPT_NAMESPACE};
+        use xpscapes_protocol::prompt::{
+            encode_prompt_body, PromptAttachment, PromptRecord, PROMPT_NAMESPACE,
+        };
 
         let dir = temp_node_dir("pkg-prompt-e2e");
         let cfg = NodeConfig::local(&dir);
@@ -2766,26 +2900,36 @@ mod tests {
             sequence: 0,
             previous: None,
             author: person.clone(),
-            name: "ambient-lighting-skill".into(),
-            package_kind: PackageKind::Skill,
-            version: "1.0.0".into(),
-            title: "Ambient Lighting Skill".into(),
-            description: "Guide for smooth Pal LFO color swells.".into(),
-            runtime: PackageRuntime::Markdown,
-            license: "CC-BY-4.0".into(),
-            tree: format!("tree1:{}", "1".repeat(64)),
-            manifest: format!("sha256:{}", "2".repeat(64)),
-            attribution: PackageAttribution {
-                author: "Studio Author".into(),
-                person: Some(person.clone()),
-                sources: vec![],
+            manifest: PackageManifest {
+                format: PKG_FORMAT.into(),
+                name: "ambient-lighting-skill".into(),
+                kind: PackageKind::Skill,
+                version: "1.0.0".into(),
+                title: "Ambient Lighting Skill".into(),
+                description: "Guide for smooth Pal LFO color swells.".into(),
+                runtime: PackageRuntime::Markdown,
+                license: "CC-BY-4.0".into(),
+                attribution: PackageAttribution {
+                    author: "Studio Author".into(),
+                    person: Some(person.clone()),
+                    sources: None,
+                },
+                tags: Some(vec!["ambient".into(), "lighting".into()]),
+                capabilities: None,
+                references: None,
+                dependencies: None,
+                entrypoints: Some(BTreeMap::from([("skill".into(), "SKILL.md".into())])),
+                requires: None,
             },
-            tags: Some(vec!["ambient".into(), "lighting".into()]),
+            tree: format!("tree1:{}", "1".repeat(64)),
+            archive_digest: Some(format!("sha256:{}", "2".repeat(64))),
             issued: "2026-06-01T00:00:00Z".into(),
+            expires: None,
         };
         let pkg0_bytes = encode_package_record(&pkg0_body).unwrap();
         let pkg0_sig = hw.sign_sshsig(PKG_NAMESPACE, &pkg0_bytes, 2);
-        let (st, resp0) = http_call(addr, "POST", "/api/v1/packages", &stmt_json(&pkg0_bytes, &pkg0_sig));
+        let (st, resp0) =
+            http_call(addr, "POST", "/api/v1/packages", &stmt_json(&pkg0_bytes, &pkg0_sig));
         assert_eq!(st, 201, "pkg0 publish failed: {}", String::from_utf8_lossy(&resp0));
         let resp0_val = parse_json(std::str::from_utf8(&resp0).unwrap()).unwrap();
         let pkg_id = resp0_val.get("package").unwrap().as_str().unwrap().to_owned();
@@ -2796,14 +2940,21 @@ mod tests {
         pkg1_body.package = Some(pkg_id.clone());
         pkg1_body.sequence = 1;
         pkg1_body.previous = Some(stmt0_id.clone());
-        pkg1_body.version = "1.1.0".into();
+        pkg1_body.manifest.version = "1.1.0".into();
         let pkg1_bytes = encode_package_record(&pkg1_body).unwrap();
         let pkg1_sig = hw.sign_sshsig(PKG_NAMESPACE, &pkg1_bytes, 3);
-        let (st, _) = http_call(addr, "POST", "/api/v1/packages", &stmt_json(&pkg1_bytes, &pkg1_sig));
+        let (st, _) =
+            http_call(addr, "POST", "/api/v1/packages", &stmt_json(&pkg1_bytes, &pkg1_sig));
         assert_eq!(st, 201);
 
+        // GET /api/v1/packages/<pkg1:...>/history returns both issues
+        let (st, hist_body) = http_call(addr, "GET", &format!("/api/v1/packages/{pkg_id}/history"), &[]);
+        assert_eq!(st, 200);
+        assert!(std::str::from_utf8(&hist_body).unwrap().contains("\"historyCount\":2"));
+
         // Replaying seq 1 -> 409 Conflict (sequence continuity!)
-        let (st, _) = http_call(addr, "POST", "/api/v1/packages", &stmt_json(&pkg1_bytes, &pkg1_sig));
+        let (st, _) =
+            http_call(addr, "POST", "/api/v1/packages", &stmt_json(&pkg1_bytes, &pkg1_sig));
         assert_eq!(st, 409);
 
         // Tampered package signature -> 403 Forbidden (verify-before-parse!)
@@ -2815,6 +2966,11 @@ mod tests {
         );
         assert_eq!(st, 403);
 
+        // Oversized statement JSON -> 413 Payload Too Large before parse_json!
+        let huge_prompt = vec![b' '; MAX_PROMPT_STATEMENT_JSON_BYTES + 16];
+        let (st, _) = http_call(addr, "POST", "/api/v1/prompts", &huge_prompt);
+        assert_eq!(st, 413);
+
         // Publish second package of kind `expression`
         let expr_body = PackageRecordBody {
             v: 1,
@@ -2823,33 +2979,43 @@ mod tests {
             sequence: 0,
             previous: None,
             author: person.clone(),
-            name: "slow-swell".into(),
-            package_kind: PackageKind::Expression,
-            version: "0.5.0".into(),
-            title: "Slow Swell".into(),
-            description: "Pal envelope expression.".into(),
-            runtime: PackageRuntime::Pal,
-            license: "MIT".into(),
-            tree: format!("tree1:{}", "3".repeat(64)),
-            manifest: format!("sha256:{}", "4".repeat(64)),
-            attribution: PackageAttribution {
-                author: "Studio Author".into(),
-                person: Some(person.clone()),
-                sources: vec![],
+            manifest: PackageManifest {
+                format: PKG_FORMAT.into(),
+                name: "slow-swell".into(),
+                kind: PackageKind::Expression,
+                version: "0.5.0".into(),
+                title: "Slow Swell".into(),
+                description: "Pal envelope expression.".into(),
+                runtime: PackageRuntime::Pal,
+                license: "MIT".into(),
+                attribution: PackageAttribution {
+                    author: "Studio Author".into(),
+                    person: Some(person.clone()),
+                    sources: None,
+                },
+                tags: Some(vec!["envelope".into()]),
+                capabilities: None,
+                references: None,
+                dependencies: None,
+                entrypoints: None,
+                requires: None,
             },
-            tags: Some(vec!["envelope".into()]),
+            tree: format!("tree1:{}", "3".repeat(64)),
+            archive_digest: None,
             issued: "2026-06-01T00:00:00Z".into(),
+            expires: None,
         };
         let expr_bytes = encode_package_record(&expr_body).unwrap();
         let expr_sig = hw.sign_sshsig(PKG_NAMESPACE, &expr_bytes, 4);
-        let (st, _) = http_call(addr, "POST", "/api/v1/packages", &stmt_json(&expr_bytes, &expr_sig));
+        let (st, _) =
+            http_call(addr, "POST", "/api/v1/packages", &stmt_json(&expr_bytes, &expr_sig));
         assert_eq!(st, 201);
 
-        // Filter GET /api/v1/packages?kind=skill&tag=lighting&q=ambient
+        // Filter GET /api/v1/packages?kind=skill&tag=lighting&q=ambient&limit=10
         let (st, body) = http_call(
             addr,
             "GET",
-            "/api/v1/packages?kind=skill&tag=lighting&q=ambient",
+            "/api/v1/packages?kind=skill&tag=lighting&q=ambient&limit=10",
             &[],
         );
         assert_eq!(st, 200);
@@ -2862,7 +3028,7 @@ mod tests {
         let (st, _) = http_call(addr, "GET", "/api/v1/packages?kind=bogus", &[]);
         assert_eq!(st, 400);
 
-        // 3. Prompts: publish `venue` prompt -> 201
+        // 3. Prompts: publish `venue` prompt with structured PromptAttachment -> 201
         let pub_prompt = PromptRecord {
             v: 1,
             kind: "prompt".into(),
@@ -2872,7 +3038,14 @@ mod tests {
             tags: Some(vec!["sunrise".into(), "ambient".into()]),
             skills: Some(vec!["@studio/ambient-lighting-skill".into()]),
             packages: Some(vec![pkg_id.clone()]),
-            attachment: None,
+            attachment: Some(PromptAttachment {
+                release: stmt0_id.clone(),
+                manifest: format!("sha256:{}", "2".repeat(64)),
+                project: "first-light".into(),
+                branch: "main".into(),
+                title: Some("First Light".into()),
+                slug: Some("first-light".into()),
+            }),
             visibility: PromptVisibility::Venue,
             issued: "2026-06-01T00:00:00Z".into(),
         };
@@ -2919,9 +3092,9 @@ mod tests {
             &[],
         );
         assert_eq!(st, 200);
-        assert!(std::str::from_utf8(&pbody)
-            .unwrap()
-            .contains("Sunrise Study"));
+        let pbody_s = std::str::from_utf8(&pbody).unwrap();
+        assert!(pbody_s.contains("Sunrise Study"));
+        assert!(pbody_s.contains("\"project\":\"first-light\""));
 
         let (st, pbody_none) = http_call(addr, "GET", "/api/v1/prompts?tag=nonexistent", &[]);
         assert_eq!(st, 200);

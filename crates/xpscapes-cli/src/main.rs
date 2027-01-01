@@ -508,16 +508,22 @@ fn format_pkg_inspect_json(v: &ValidatedPackage) -> String {
     let m = &v.manifest;
     let tags: Vec<String> = m
         .tags
+        .as_deref()
+        .unwrap_or(&[])
         .iter()
         .map(|t| format!("\"{}\"", escape_json(t)))
         .collect();
     let caps: Vec<String> = m
         .capabilities
+        .as_deref()
+        .unwrap_or(&[])
         .iter()
         .map(|c| format!("\"{}\"", escape_json(c)))
         .collect();
     let refs: Vec<String> = m
         .references
+        .as_deref()
+        .unwrap_or(&[])
         .iter()
         .map(|r| {
             let mut fields = vec![
@@ -542,13 +548,40 @@ fn format_pkg_inspect_json(v: &ValidatedPackage) -> String {
     let deps: Vec<String> = m
         .dependencies
         .iter()
+        .flat_map(|d| d.iter())
         .map(|(k, val)| format!("\"{}\":\"{}\"", escape_json(k), escape_json(val)))
         .collect();
     let eps: Vec<String> = m
         .entrypoints
         .iter()
+        .flat_map(|e| e.iter())
         .map(|(k, val)| format!("\"{}\":\"{}\"", escape_json(k), escape_json(val)))
         .collect();
+    let sources: Vec<String> = m
+        .attribution
+        .sources
+        .as_deref()
+        .unwrap_or(&[])
+        .iter()
+        .map(|s| {
+            let mut fields = vec![format!("\"label\":\"{}\"", escape_json(&s.label))];
+            if let Some(a) = &s.author {
+                fields.push(format!("\"author\":\"{}\"", escape_json(a)));
+            }
+            if let Some(u) = &s.url {
+                fields.push(format!("\"url\":\"{}\"", escape_json(u)));
+            }
+            fields.push(format!("\"license\":\"{}\"", escape_json(&s.license)));
+            format!("{{{}}}", fields.join(","))
+        })
+        .collect();
+    let requires_json = match &m.requires {
+        Some(req) => match &req.scape_core {
+            Some(sc) => format!("{{\"scapeCore\":\"{}\"}}", escape_json(sc)),
+            None => "{}".into(),
+        },
+        None => "null".into(),
+    };
     let files: Vec<String> = v
         .files
         .iter()
@@ -568,7 +601,7 @@ fn format_pkg_inspect_json(v: &ValidatedPackage) -> String {
         .map(|p| format!("\"{}\"", escape_json(p)))
         .unwrap_or_else(|| "null".into());
     format!(
-        "{{\"format\":\"{}\",\"name\":\"{}\",\"kind\":\"{}\",\"version\":\"{}\",\"title\":\"{}\",\"description\":\"{}\",\"runtime\":\"{}\",\"license\":\"{}\",\"author\":\"{}\",\"person\":{},\"manifest_sha256\":\"{}\",\"total_bytes\":{},\"tags\":[{}],\"capabilities\":[{}],\"references\":[{}],\"dependencies\":{{{}}},\"entrypoints\":{{{}}},\"files\":[{}]}}",
+        "{{\"format\":\"{}\",\"name\":\"{}\",\"kind\":\"{}\",\"version\":\"{}\",\"title\":\"{}\",\"description\":\"{}\",\"runtime\":\"{}\",\"license\":\"{}\",\"author\":\"{}\",\"person\":{},\"attribution\":{{\"author\":\"{}\",\"person\":{},\"sources\":[{}]}},\"requires\":{},\"manifest_sha256\":\"{}\",\"total_bytes\":{},\"tags\":[{}],\"capabilities\":[{}],\"references\":[{}],\"dependencies\":{{{}}},\"entrypoints\":{{{}}},\"files\":[{}]}}",
         escape_json(&m.format),
         escape_json(&m.name),
         escape_json(m.kind.as_str()),
@@ -579,6 +612,10 @@ fn format_pkg_inspect_json(v: &ValidatedPackage) -> String {
         escape_json(&m.license),
         escape_json(&m.attribution.author),
         person_json,
+        escape_json(&m.attribution.author),
+        person_json,
+        sources.join(","),
+        requires_json,
         escape_json(&v.manifest_sha256),
         v.total_bytes,
         tags.join(","),
@@ -662,8 +699,15 @@ fn cmd_pkg(args: &[String]) -> Result<(), String> {
         if let Some(p) = &m.attribution.person {
             println!("Person:       {p}");
         }
-        if !m.attribution.sources.is_empty() {
-            println!("Sources:      {} upstream attribution(s)", m.attribution.sources.len());
+        if let Some(sources) = &m.attribution.sources {
+            if !sources.is_empty() {
+                println!("Sources:      {} upstream attribution(s)", sources.len());
+            }
+        }
+        if let Some(req) = &m.requires {
+            if let Some(sc) = &req.scape_core {
+                println!("Requires:     scapeCore {sc}");
+            }
         }
         println!("Manifest:     {}", validated.manifest_sha256);
         println!(
@@ -671,37 +715,45 @@ fn cmd_pkg(args: &[String]) -> Result<(), String> {
             validated.files.len(),
             validated.total_bytes
         );
-        if !m.tags.is_empty() {
-            println!("Tags:         {}", m.tags.join(", "));
+        if let Some(tags) = &m.tags {
+            if !tags.is_empty() {
+                println!("Tags:         {}", tags.join(", "));
+            }
         }
-        if !m.capabilities.is_empty() {
-            println!("Capabilities: {}", m.capabilities.join(", "));
+        if let Some(caps) = &m.capabilities {
+            if !caps.is_empty() {
+                println!("Capabilities: {}", caps.join(", "));
+            }
         }
-        if !m.entrypoints.is_empty() {
-            let eps: Vec<String> = m
-                .entrypoints
-                .iter()
-                .map(|(k, v)| format!("{k}={v}"))
-                .collect();
-            println!("Entrypoints:  {}", eps.join(", "));
+        if let Some(entrypoints) = &m.entrypoints {
+            if !entrypoints.is_empty() {
+                let eps: Vec<String> = entrypoints
+                    .iter()
+                    .map(|(k, v)| format!("{k}={v}"))
+                    .collect();
+                println!("Entrypoints:  {}", eps.join(", "));
+            }
         }
-        if !m.dependencies.is_empty() {
-            let deps: Vec<String> = m
-                .dependencies
-                .iter()
-                .map(|(k, v)| format!("{k} ({v})"))
-                .collect();
-            println!("Dependencies: {}", deps.join(", "));
+        if let Some(dependencies) = &m.dependencies {
+            if !dependencies.is_empty() {
+                let deps: Vec<String> = dependencies
+                    .iter()
+                    .map(|(k, v)| format!("{k} ({v})"))
+                    .collect();
+                println!("Dependencies: {}", deps.join(", "));
+            }
         }
-        if !m.references.is_empty() {
-            println!("References:   {}", m.references.len());
-            for r in &m.references {
-                let target = r
-                    .url
-                    .as_deref()
-                    .or(r.ref_id.as_deref())
-                    .unwrap_or("");
-                println!("  - [{}] {} -> {}", r.kind, r.title, target);
+        if let Some(references) = &m.references {
+            if !references.is_empty() {
+                println!("References:   {}", references.len());
+                for r in references {
+                    let target = r
+                        .url
+                        .as_deref()
+                        .or(r.ref_id.as_deref())
+                        .unwrap_or("");
+                    println!("  - [{}] {} -> {}", r.kind, r.title, target);
+                }
             }
         }
     }

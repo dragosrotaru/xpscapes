@@ -2,8 +2,10 @@
 //!
 //! 100% pure Rust `std` (depending only on `xpscapes-protocol`):
 //! - `validate_package_dir`: bounded 64 KiB manifest read, strict symlink rejection along every
-//!   path component via `symlink_metadata`, entrypoint existence checks, `skill` entrypoint
-//!   (`SKILL.md` or declared `entrypoints.skill`) verification, and deterministic file inventory.
+//!   path component via `symlink_metadata`, `fstat` (`dev`/`ino` + `is_file()`) + `.take()` bounded
+//!   reads (zero unbounded `fs::read`), `MAX_DIR_DEPTH = 32`, `MAX_PKG_FILES = 4096`,
+//!   `MAX_PKG_TOTAL_BYTES = 128 MiB`, rejects special files (FIFOs/sockets/devices) and symlinks
+//!   even if named `.git`/`.DS_Store` (skips only a non-symlink `.git` directory at depth 0).
 //! - `collect_attributions`: deterministic, deduplicated roll-up of direct package authors and
 //!   upstream sources across an `xpscapes-lock@1` lockfile.
 
@@ -20,10 +22,11 @@ use xpscapes_protocol::pkg::{
 };
 use xpscapes_protocol::sha256::{sha256, to_hex};
 
-use crate::archive::{MAX_BYTES, MAX_FILES};
-
 pub const PKG_MANIFEST_FILENAME: &str = "xpscapes.pkg.json";
 pub const DEFAULT_SKILL_ENTRYPOINT: &str = "SKILL.md";
+pub const MAX_DIR_DEPTH: usize = 32;
+pub const MAX_PKG_FILES: usize = 4096;
+pub const MAX_PKG_TOTAL_BYTES: usize = 128 * 1024 * 1024;
 const MAX_SKILL_READ_BYTES: usize = 256 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -63,8 +66,64 @@ pub struct AttributionCredit {
     pub packages: Vec<String>,
 }
 
-/// Resolves a validated relative path under `root`, rejecting symlinks along EVERY path component
-/// (including `root` itself) via `fs::symlink_metadata`.
+/// Opens `path`, verifies `fstat` matches `lmeta` (regular file + identical `(dev, ino)` on Unix
+/// to defeat symlink/FIFO swap TOCTOU), and reads at most `max_bytes` using `.take(max_bytes + 1)`.
+fn read_open_file_bounded(
+    path: &Path,
+    lmeta: &fs::Metadata,
+    rel: &str,
+    max_bytes: usize,
+) -> Result<Vec<u8>, PkgDirError> {
+    if lmeta.file_type().is_symlink() {
+        return Err(PkgDirError(format!("Refusing symlink at package path: {rel}")));
+    }
+    if !lmeta.is_file() {
+        return Err(PkgDirError(format!(
+            "Refusing non-regular file at package path: {rel}"
+        )));
+    }
+    if lmeta.len() > max_bytes as u64 {
+        return Err(PkgDirError(format!(
+            "File {rel} exceeds maximum allowed size ({} > {max_bytes} bytes).",
+            lmeta.len()
+        )));
+    }
+
+    let file = File::open(path)
+        .map_err(|e| PkgDirError(format!("Cannot open package file {rel}: {e}")))?;
+    let fmeta = file
+        .metadata()
+        .map_err(|e| PkgDirError(format!("Cannot fstat package file {rel}: {e}")))?;
+    if !fmeta.is_file() {
+        return Err(PkgDirError(format!(
+            "Refusing non-regular file on open at package path: {rel}"
+        )));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if fmeta.dev() != lmeta.dev() || fmeta.ino() != lmeta.ino() {
+            return Err(PkgDirError(format!(
+                "File changed during read (TOCTOU detected) at package path: {rel}"
+            )));
+        }
+    }
+
+    let mut buf = Vec::with_capacity((fmeta.len() as usize).min(max_bytes).min(65_536));
+    let mut limited = file.take((max_bytes as u64).saturating_add(1));
+    limited
+        .read_to_end(&mut buf)
+        .map_err(|e| PkgDirError(format!("Cannot read package file {rel}: {e}")))?;
+    if buf.len() > max_bytes {
+        return Err(PkgDirError(format!(
+            "File {rel} grew past maximum allowed size ({max_bytes} bytes)."
+        )));
+    }
+    Ok(buf)
+}
+
+/// Resolves a validated relative path under `root`, rejecting symlinks and non-regular files along
+/// EVERY path component (including `root` itself) via `fs::symlink_metadata`.
 fn resolve_non_symlink_file(root: &Path, rel: &str) -> Result<(PathBuf, fs::Metadata), PkgDirError> {
     if !is_safe_relative_path(rel) {
         return Err(PkgDirError(format!("Unsafe relative package path: {rel}")));
@@ -90,6 +149,11 @@ fn resolve_non_symlink_file(root: &Path, rel: &str) -> Result<(PathBuf, fs::Meta
 
     let mut cur = root.to_path_buf();
     let segments: Vec<&str> = rel.split('/').collect();
+    if segments.len() > MAX_DIR_DEPTH + 1 {
+        return Err(PkgDirError(format!(
+            "Package path {rel} exceeds maximum directory depth ({MAX_DIR_DEPTH})."
+        )));
+    }
     for (idx, seg) in segments.iter().enumerate() {
         cur.push(seg);
         let meta = fs::symlink_metadata(&cur).map_err(|e| {
@@ -121,49 +185,46 @@ fn resolve_non_symlink_file(root: &Path, rel: &str) -> Result<(PathBuf, fs::Meta
 }
 
 fn read_bounded_no_symlink(root: &Path, rel: &str, max_bytes: usize) -> Result<Vec<u8>, PkgDirError> {
-    let (path, meta) = resolve_non_symlink_file(root, rel)?;
-    if meta.len() > max_bytes as u64 {
-        return Err(PkgDirError(format!(
-            "File {rel} exceeds maximum allowed size ({} > {max_bytes} bytes).",
-            meta.len()
-        )));
-    }
-    let file = File::open(&path)
-        .map_err(|e| PkgDirError(format!("Cannot open package file {rel}: {e}")))?;
-    let mut buf = Vec::with_capacity((meta.len() as usize).min(max_bytes));
-    let mut limited = file.take((max_bytes + 1) as u64);
-    limited
-        .read_to_end(&mut buf)
-        .map_err(|e| PkgDirError(format!("Cannot read package file {rel}: {e}")))?;
-    if buf.len() > max_bytes {
-        return Err(PkgDirError(format!(
-            "File {rel} grew past maximum allowed size ({max_bytes} bytes)."
-        )));
-    }
-    Ok(buf)
+    let (path, lmeta) = resolve_non_symlink_file(root, rel)?;
+    read_open_file_bounded(&path, &lmeta, rel, max_bytes)
 }
 
 fn walk_package_files(
     dir: &Path,
     rel: &str,
+    depth: usize,
     files: &mut BTreeMap<String, ValidatedPackageFile>,
     total_bytes: &mut usize,
+    entries_seen: &mut usize,
 ) -> Result<(), PkgDirError> {
+    if depth > MAX_DIR_DEPTH {
+        return Err(PkgDirError(format!(
+            "Package directory exceeds maximum nesting depth ({MAX_DIR_DEPTH}) at {rel}."
+        )));
+    }
     let entries = fs::read_dir(dir)
         .map_err(|e| PkgDirError(format!("Cannot read directory {}: {e}", dir.display())))?;
     let mut names: Vec<(String, PathBuf)> = Vec::new();
     for entry in entries {
+        *entries_seen = entries_seen
+            .checked_add(1)
+            .ok_or_else(|| PkgDirError("Directory entry count overflow.".into()))?;
+        if *entries_seen > MAX_PKG_FILES * 2 {
+            return Err(PkgDirError(format!(
+                "Package directory exceeds maximum entry budget ({} entries).",
+                MAX_PKG_FILES * 2
+            )));
+        }
         let entry = entry.map_err(|e| PkgDirError(format!("Directory entry error: {e}")))?;
         let name_os = entry.file_name();
         let Some(name) = name_os.to_str() else {
-            return Err(PkgDirError("Package directory contains non-UTF-8 filename.".into()));
+            return Err(PkgDirError(
+                "Package directory contains non-UTF-8 filename.".into(),
+            ));
         };
-        if name == ".git" || name == ".DS_Store" {
-            continue;
-        }
         names.push((name.to_owned(), entry.path()));
     }
-    names.sort_by(|a, b| a.0.cmp(&b.0));
+    names.sort_by(|a, b| a.0.as_bytes().cmp(b.0.as_bytes()));
 
     for (name, full) in names {
         let path_rel = if rel.is_empty() {
@@ -173,33 +234,36 @@ fn walk_package_files(
         };
         let meta = fs::symlink_metadata(&full)
             .map_err(|e| PkgDirError(format!("Cannot stat {path_rel}: {e}")))?;
+        // Check symlink BEFORE skipping anything (even `.git` or `.DS_Store`)!
         if meta.file_type().is_symlink() {
             return Err(PkgDirError(format!(
                 "Refusing symlink inside package directory: {path_rel}"
             )));
         }
         if meta.is_dir() {
-            walk_package_files(&full, &path_rel, files, total_bytes)?;
+            if depth == 0 && name == ".git" {
+                continue;
+            }
+            walk_package_files(&full, &path_rel, depth + 1, files, total_bytes, entries_seen)?;
         } else if meta.is_file() {
-            if files.len() >= MAX_FILES {
+            if name == ".DS_Store" {
+                continue;
+            }
+            if files.len() >= MAX_PKG_FILES {
                 return Err(PkgDirError(format!(
-                    "Package directory exceeds maximum of {MAX_FILES} files."
+                    "Package directory exceeds maximum of {MAX_PKG_FILES} files."
                 )));
             }
-            let len = usize::try_from(meta.len())
-                .map_err(|_| PkgDirError("Package file too large.".into()))?;
-            let next_total = total_bytes
-                .checked_add(len)
-                .ok_or_else(|| PkgDirError("Package total size overflow.".into()))?;
-            if next_total > MAX_BYTES {
-                return Err(PkgDirError("Package directory exceeds size budget.".into()));
-            }
-            let bytes = fs::read(&full)
-                .map_err(|e| PkgDirError(format!("Cannot read {path_rel}: {e}")))?;
+            let remaining = MAX_PKG_TOTAL_BYTES.saturating_sub(*total_bytes);
+            let bytes = read_open_file_bounded(&full, &meta, &path_rel, remaining)?;
             *total_bytes = total_bytes
                 .checked_add(bytes.len())
-                .filter(|&n| n <= MAX_BYTES)
-                .ok_or_else(|| PkgDirError("Package directory exceeds size budget.".into()))?;
+                .filter(|&n| n <= MAX_PKG_TOTAL_BYTES)
+                .ok_or_else(|| {
+                    PkgDirError(format!(
+                        "Package directory exceeds maximum size ({MAX_PKG_TOTAL_BYTES} bytes)."
+                    ))
+                })?;
             let digest = format!("sha256:{}", to_hex(&sha256(&bytes)));
             files.insert(
                 path_rel.clone(),
@@ -209,6 +273,10 @@ fn walk_package_files(
                     sha256: digest,
                 },
             );
+        } else {
+            return Err(PkgDirError(format!(
+                "Refusing special file (FIFO, socket, or device) inside package directory: {path_rel}"
+            )));
         }
     }
     Ok(())
@@ -220,7 +288,9 @@ fn walk_package_files(
 /// - Verifies every declared entrypoint exists as a non-symlink regular file inside `dir`.
 /// - For `skill` packages, verifies a readable non-empty UTF-8 skill entrypoint (`entrypoints.skill`
 ///   or `SKILL.md`).
-/// - Returns a deterministic `ValidatedPackage` with sorted file inventory and total byte count.
+/// - Walks all files with bounded depth (`MAX_DIR_DEPTH = 32`), count (`MAX_PKG_FILES = 4096`),
+///   total byte budget (`MAX_PKG_TOTAL_BYTES = 128 MiB`), `fstat`-verified bounded reads, and strict
+///   rejection of symlinks and special files.
 pub fn validate_package_dir(dir: &Path) -> Result<ValidatedPackage, PkgDirError> {
     let manifest_bytes =
         read_bounded_no_symlink(dir, PKG_MANIFEST_FILENAME, MAX_PKG_MANIFEST_BYTES)?;
@@ -230,20 +300,21 @@ pub fn validate_package_dir(dir: &Path) -> Result<ValidatedPackage, PkgDirError>
     let manifest = read_package_manifest_json(manifest_str)
         .map_err(|e| PkgDirError(e.message().to_owned()))?;
 
-    // Verify every declared entrypoint exists as a non-symlink regular file inside `dir`.
-    for (slot, rel_path) in &manifest.entrypoints {
-        resolve_non_symlink_file(dir, rel_path).map_err(|e| {
-            PkgDirError(format!(
-                "Declared entrypoint `{slot}` ({rel_path}) failed validation: {e}"
-            ))
-        })?;
+    if let Some(eps) = &manifest.entrypoints {
+        for (slot, rel_path) in eps {
+            resolve_non_symlink_file(dir, rel_path).map_err(|e| {
+                PkgDirError(format!(
+                    "Declared entrypoint `{slot}` ({rel_path}) failed validation: {e}"
+                ))
+            })?;
+        }
     }
 
-    // Skill packages MUST provide a readable skill markdown entrypoint (`entrypoints.skill` or `SKILL.md`).
     if manifest.kind == PackageKind::Skill {
         let skill_path = manifest
             .entrypoints
-            .get("skill")
+            .as_ref()
+            .and_then(|eps| eps.get("skill"))
             .map(String::as_str)
             .unwrap_or(DEFAULT_SKILL_ENTRYPOINT);
         let skill_bytes = read_bounded_no_symlink(dir, skill_path, MAX_SKILL_READ_BYTES)
@@ -266,7 +337,8 @@ pub fn validate_package_dir(dir: &Path) -> Result<ValidatedPackage, PkgDirError>
 
     let mut file_map = BTreeMap::new();
     let mut total_bytes = 0usize;
-    walk_package_files(dir, "", &mut file_map, &mut total_bytes)?;
+    let mut entries_seen = 0usize;
+    walk_package_files(dir, "", 0, &mut file_map, &mut total_bytes, &mut entries_seen)?;
 
     Ok(ValidatedPackage {
         manifest,
@@ -292,7 +364,6 @@ pub fn collect_attributions(lock: &Lockfile) -> Vec<AttributionCredit> {
     for entry in &lock.packages {
         let pkg_label = format!("{}@{}", entry.name, entry.version);
 
-        // Direct package attribution
         let direct_key: Key = (
             false,
             entry.attribution.author.clone(),
@@ -306,17 +377,18 @@ pub fn collect_attributions(lock: &Lockfile) -> Vec<AttributionCredit> {
             .or_default()
             .insert(pkg_label.clone());
 
-        // Upstream attribution sources
-        for src in &entry.attribution.sources {
-            let src_key: Key = (
-                true,
-                src.label.clone(),
-                src.author.clone(),
-                None,
-                src.url.clone(),
-                src.license.clone(),
-            );
-            grouped.entry(src_key).or_default().insert(pkg_label.clone());
+        if let Some(sources) = &entry.attribution.sources {
+            for src in sources {
+                let src_key: Key = (
+                    true,
+                    src.label.clone(),
+                    src.author.clone(),
+                    None,
+                    src.url.clone(),
+                    src.license.clone(),
+                );
+                grouped.entry(src_key).or_default().insert(pkg_label.clone());
+            }
         }
     }
 
@@ -357,7 +429,7 @@ mod tests {
     }
 
     #[test]
-    fn validates_skill_dir_and_rejects_missing_skill_or_entrypoint() {
+    fn validates_skill_dir_and_rejects_missing_skill_or_deep_nesting() {
         let dir = temp_pkg_dir("skill");
         let manifest = r#"{
             "format": "xpscapes-pkg@1",
@@ -372,7 +444,6 @@ mod tests {
             "entrypoints": { "skill": "SKILL.md" }
         }"#;
         fs::write(dir.join("xpscapes.pkg.json"), manifest).unwrap();
-        // Missing SKILL.md -> MUST fail!
         assert!(validate_package_dir(&dir).is_err());
 
         fs::write(dir.join("SKILL.md"), "# Pal Lighting Skill\nUse sig/lfo.\n").unwrap();
@@ -381,12 +452,20 @@ mod tests {
         assert_eq!(validated.files.len(), 2);
         assert!(validated.total_bytes > 0);
 
+        // Exceed MAX_DIR_DEPTH -> rejected!
+        let mut deep = dir.clone();
+        for i in 0..=MAX_DIR_DEPTH + 1 {
+            deep.push(format!("d{i}"));
+        }
+        fs::create_dir_all(&deep).unwrap();
+        assert!(validate_package_dir(&dir).is_err());
+
         let _ = fs::remove_dir_all(&dir);
     }
 
     #[cfg(unix)]
     #[test]
-    fn rejects_symlinked_manifest_and_entrypoint() {
+    fn rejects_symlinked_entrypoint_and_symlinked_dot_git() {
         use std::os::unix::fs::symlink;
         let dir = temp_pkg_dir("symlink");
         let outside = temp_pkg_dir("outside");
@@ -405,9 +484,13 @@ mod tests {
         }"#;
         fs::write(dir.join("xpscapes.pkg.json"), manifest).unwrap();
         symlink(outside.join("secret.txt"), dir.join("data.txt")).unwrap();
+        assert!(validate_package_dir(&dir).unwrap_err().0.contains("symlink"));
 
-        let err = validate_package_dir(&dir).unwrap_err();
-        assert!(err.0.contains("symlink"));
+        // Replace data.txt with regular file, add symlink named `.git` -> MUST still reject!
+        fs::remove_file(dir.join("data.txt")).unwrap();
+        fs::write(dir.join("data.txt"), "ok").unwrap();
+        symlink(&outside, dir.join(".git")).unwrap();
+        assert!(validate_package_dir(&dir).unwrap_err().0.contains("symlink"));
 
         let _ = fs::remove_dir_all(&dir);
         let _ = fs::remove_dir_all(&outside);
@@ -434,7 +517,7 @@ mod tests {
             attribution: PackageAttribution {
                 author: "Studio Author".into(),
                 person: Some(format!("keylog1:{}", "a".repeat(64))),
-                sources: vec![shared_source.clone()],
+                sources: Some(vec![shared_source.clone()]),
             },
             venue: None,
             venue_issue: None,
@@ -449,11 +532,9 @@ mod tests {
 
         let credits = collect_attributions(&lock);
         assert_eq!(credits.len(), 2);
-        // Direct author deduplicated across both packages, sorted deterministically
         assert!(!credits[0].upstream);
         assert_eq!(credits[0].label, "Studio Author");
         assert_eq!(credits[0].packages, vec!["pack-a@1.0.0", "pack-b@1.0.0"]);
-        // Shared upstream source deduplicated across both packages
         assert!(credits[1].upstream);
         assert_eq!(credits[1].label, "Open Field Audio");
         assert_eq!(credits[1].packages, vec!["pack-a@1.0.0", "pack-b@1.0.0"]);

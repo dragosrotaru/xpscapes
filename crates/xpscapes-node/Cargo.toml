@@ -9,3 +9,6 @@ publish = false
 [dependencies]
 xpscapes-core = { path = "../xpscapes-core" }
 xpscapes-protocol = { path = "../xpscapes-protocol" }
+
+[dev-dependencies]
+xpscapes-protocol = { path = "../xpscapes-protocol", features = ["test-signing"] }

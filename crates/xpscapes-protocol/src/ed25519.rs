@@ -345,6 +345,7 @@ impl ExtPoint {
             && self.y.mul(other.z).eq_canonical(other.y.mul(self.z))
     }
 
+    #[cfg(any(test, feature = "test-signing"))]
     fn compress(self) -> [u8; 32] {
         let z_inv = self.z.inv();
         let x = self.x.mul(z_inv);
@@ -468,6 +469,10 @@ pub(crate) fn valid_public_key(bytes: &[u8; 32]) -> bool {
 }
 
 /// Derive the RFC 8032 Ed25519 32-byte public key from a 32-byte private seed.
+///
+/// NOTE: Non-constant-time scalar multiplication; strictly gated to test builds
+/// (`#[cfg(any(test, feature = "test-signing"))]`) for offline test vector generation.
+#[cfg(any(test, feature = "test-signing"))]
 pub fn public_key_from_seed(seed: &[u8; 32]) -> [u8; 32] {
     let mut h = Sha512::new();
     h.update(seed);
@@ -485,6 +490,10 @@ pub fn public_key_from_seed(seed: &[u8; 32]) -> [u8; 32] {
 }
 
 /// Produce a deterministic RFC 8032 pure Ed25519 signature (`R || S`) from a 32-byte seed.
+///
+/// NOTE: Non-constant-time scalar multiplication; strictly gated to test builds
+/// (`#[cfg(any(test, feature = "test-signing"))]`) — never exposed in production builds.
+#[cfg(any(test, feature = "test-signing"))]
 pub fn sign(seed: &[u8; 32], message: &[u8]) -> [u8; 64] {
     let mut h = Sha512::new();
     h.update(seed);
