@@ -188,7 +188,7 @@ function adHocSignBundle(appDir, nestedBinaries = []) {
     }
   }
 
-  const signed = signTarget(appDir, { deep: true, useEntitlements: hasEntitlements })
+  const signed = signTarget(appDir, { deep: false, useEntitlements: hasEntitlements })
   if (signed.status === 0) {
     return { signed: true, entitlements: hasEntitlements }
   }
@@ -197,7 +197,7 @@ function adHocSignBundle(appDir, nestedBinaries = []) {
   process.stderr.write(
     `Warning: ad-hoc signing with entitlements failed (${primaryErr}); falling back to plain ad-hoc signature.\n`,
   )
-  const fallback = signTarget(appDir, { deep: true, useEntitlements: false })
+  const fallback = signTarget(appDir, { deep: false, useEntitlements: false })
   if (fallback.status === 0) {
     return { signed: true, entitlements: false }
   }

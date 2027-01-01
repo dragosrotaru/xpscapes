@@ -14,6 +14,7 @@ use tauri::{Manager, RunEvent, Url, WebviewUrl, WebviewWindowBuilder};
 
 const STARTUP_READINESS_TIMEOUT: Duration = Duration::from_secs(20);
 const SHUTDOWN_GRACE_PERIOD: Duration = Duration::from_secs(7);
+const DEFAULT_STUDIO_PORT: u16 = 5175;
 
 static POPOUT_COUNTER: AtomicU64 = AtomicU64::new(1);
 
@@ -369,18 +370,56 @@ fn verify_desktop_health(port: u16, expected_proof: &str) -> bool {
     security::verify_desktop_health_response(&buf, expected_proof)
 }
 
-/// Returns `true` only for the embedded Tauri boot splash (`tauri://localhost`) or the verified
-/// per-launch loopback daemon origin (`http://127.0.0.1:<port>`).
-fn is_allowed_main_navigation(url: &Url, daemon_port: u16) -> bool {
+fn parse_studio_port(raw_url: Option<&str>) -> u16 {
+    let Some(raw) = raw_url.map(str::trim).filter(|s| !s.is_empty()) else {
+        return DEFAULT_STUDIO_PORT;
+    };
+    let Ok(parsed) = Url::parse(raw) else {
+        return DEFAULT_STUDIO_PORT;
+    };
+    if parsed.scheme() != "http"
+        || !matches!(parsed.host_str(), Some("127.0.0.1" | "localhost"))
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+    {
+        return DEFAULT_STUDIO_PORT;
+    }
+    match parsed.port_or_known_default() {
+        Some(port) if port > 0 => port,
+        _ => DEFAULT_STUDIO_PORT,
+    }
+}
+
+fn resolve_studio_port() -> u16 {
+    let env_val = std::env::var("XPS_STUDIO_URL").ok();
+    parse_studio_port(env_val.as_deref())
+}
+
+/// Returns `true` only for `about:blank` (initial iframe handoff), the embedded Tauri boot splash
+/// (`tauri://localhost`, `http://tauri.localhost`, `https://tauri.localhost`), the verified
+/// per-launch loopback daemon origin (`http://127.0.0.1:<daemon_port>`), or the embedded Studio
+/// iframe origin (`http://127.0.0.1:<studio_port>`).
+///
+/// Note: `wry` invokes `on_navigation` for both top-level frames and `<iframe>` subframes.
+fn is_allowed_main_navigation(url: &Url, daemon_port: u16, studio_port: u16) -> bool {
+    if url.as_str() == "about:blank" {
+        return true;
+    }
     if !url.username().is_empty() || url.password().is_some() {
         return false;
     }
     if url.scheme() == "tauri" && url.host_str() == Some("localhost") && url.port().is_none() {
         return true;
     }
+    if matches!(url.scheme(), "http" | "https")
+        && url.host_str() == Some("tauri.localhost")
+        && url.port().is_none()
+    {
+        return true;
+    }
     url.scheme() == "http"
         && url.host_str() == Some("127.0.0.1")
-        && url.port() == Some(daemon_port)
+        && matches!(url.port(), Some(p) if p == daemon_port || p == studio_port)
 }
 
 /// Confines popout windows (Display Output, Phone Remote, Pop Out Studio) to `about:blank`
@@ -397,13 +436,13 @@ fn is_allowed_popout_navigation(url: &Url, allowed_port: u16) -> bool {
         && url.port() == Some(allowed_port)
 }
 
-fn classify_new_window_url(url: &Url) -> NewWindowAction {
+fn classify_new_window_url(url: &Url, daemon_port: u16, studio_port: u16) -> NewWindowAction {
     if !url.username().is_empty() || url.password().is_some() {
         return NewWindowAction::Deny;
     }
     if url.scheme() == "http" && url.host_str() == Some("127.0.0.1") {
         if let Some(port) = url.port() {
-            if port > 0 {
+            if port == daemon_port || port == studio_port {
                 return NewWindowAction::LoopbackWebview(port);
             }
         }
@@ -434,8 +473,8 @@ fn open_in_os_browser(url: &Url) {
     }
     #[cfg(target_os = "windows")]
     {
-        let _ = Command::new("cmd")
-            .args(["/C", "start", "", raw])
+        let _ = Command::new("rundll32.exe")
+            .args(["url.dll,FileProtocolHandler", raw])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -559,6 +598,7 @@ fn main() {
                 }
             }
 
+            let studio_port = resolve_studio_port();
             let app_handle = app.handle().clone();
             let mut builder = if let Some(win_cfg) = app.config().app.windows.first() {
                 WebviewWindowBuilder::from_config(app, win_cfg)?
@@ -573,37 +613,39 @@ fn main() {
             };
 
             builder = builder
-                .on_navigation(move |url| is_allowed_main_navigation(url, port))
-                .on_new_window(move |url, features| match classify_new_window_url(&url) {
-                    NewWindowAction::LoopbackWebview(target_port) => {
-                        let id = POPOUT_COUNTER.fetch_add(1, Ordering::Relaxed);
-                        let label = format!("xpscapes-popout-{id}");
-                        let Ok(blank) = "about:blank".parse::<Url>() else {
-                            return NewWindowResponse::Deny;
-                        };
-                        let popout = WebviewWindowBuilder::new(
-                            &app_handle,
-                            label,
-                            WebviewUrl::External(blank),
-                        )
-                        .window_features(features)
-                        .title("XP Scapes")
-                        .background_color(Color(0x0c, 0x0c, 0x10, 0xff))
-                        .on_navigation(move |nav| is_allowed_popout_navigation(nav, target_port))
-                        .on_document_title_changed(|win, title| {
-                            let _ = win.set_title(&title);
-                        })
-                        .build();
-                        match popout {
-                            Ok(window) => NewWindowResponse::Create { window },
-                            Err(_) => NewWindowResponse::Deny,
+                .on_navigation(move |url| is_allowed_main_navigation(url, port, studio_port))
+                .on_new_window(move |url, features| {
+                    match classify_new_window_url(&url, port, studio_port) {
+                        NewWindowAction::LoopbackWebview(target_port) => {
+                            let id = POPOUT_COUNTER.fetch_add(1, Ordering::Relaxed);
+                            let label = format!("xpscapes-popout-{id}");
+                            let Ok(blank) = "about:blank".parse::<Url>() else {
+                                return NewWindowResponse::Deny;
+                            };
+                            let popout = WebviewWindowBuilder::new(
+                                &app_handle,
+                                label,
+                                WebviewUrl::External(blank),
+                            )
+                            .window_features(features)
+                            .title("XP Scapes")
+                            .background_color(Color(0x0c, 0x0c, 0x10, 0xff))
+                            .on_navigation(move |nav| is_allowed_popout_navigation(nav, target_port))
+                            .on_document_title_changed(|win, title| {
+                                let _ = win.set_title(&title);
+                            })
+                            .build();
+                            match popout {
+                                Ok(window) => NewWindowResponse::Create { window },
+                                Err(_) => NewWindowResponse::Deny,
+                            }
                         }
+                        NewWindowAction::ExternalBrowser => {
+                            open_in_os_browser(&url);
+                            NewWindowResponse::Deny
+                        }
+                        NewWindowAction::Deny => NewWindowResponse::Deny,
                     }
-                    NewWindowAction::ExternalBrowser => {
-                        open_in_os_browser(&url);
-                        NewWindowResponse::Deny
-                    }
-                    NewWindowAction::Deny => NewWindowResponse::Deny,
                 });
 
             let window = builder.build()?;
@@ -722,48 +764,85 @@ mod tests {
     }
 
     #[test]
-    fn main_navigation_confinement_allows_only_splash_and_bound_daemon() {
-        let port = 54321;
-        assert!(is_allowed_main_navigation(
-            &Url::parse("tauri://localhost/index.html").unwrap(),
-            port
-        ));
-        assert!(is_allowed_main_navigation(
-            &Url::parse("http://127.0.0.1:54321/").unwrap(),
-            port
-        ));
-        assert!(is_allowed_main_navigation(
-            &Url::parse("http://127.0.0.1:54321/#studio").unwrap(),
-            port
-        ));
+    fn parse_studio_port_handles_default_and_loopback_overrides() {
+        assert_eq!(parse_studio_port(None), 5175);
+        assert_eq!(parse_studio_port(Some("")), 5175);
+        assert_eq!(parse_studio_port(Some("http://127.0.0.1:5190")), 5190);
+        assert_eq!(parse_studio_port(Some("http://localhost:5201/studio")), 5201);
+        assert_eq!(parse_studio_port(Some("https://evil.example:9999")), 5175);
+        assert_eq!(parse_studio_port(Some("http://user@127.0.0.1:5190")), 5175);
+        assert_eq!(parse_studio_port(Some("not-a-url")), 5175);
+    }
+
+    #[test]
+    fn main_navigation_confinement_allows_splash_daemon_studio_iframe_and_about_blank() {
+        let daemon_port = 54321;
+        let studio_port = 5175;
+        for allowed in [
+            "about:blank",
+            "tauri://localhost/index.html",
+            "http://tauri.localhost/index.html",
+            "https://tauri.localhost/index.html",
+            "http://127.0.0.1:54321/",
+            "http://127.0.0.1:54321/#studio",
+            "http://127.0.0.1:5175/",
+            "http://127.0.0.1:5175/?mode=embed",
+        ] {
+            assert!(
+                is_allowed_main_navigation(&Url::parse(allowed).unwrap(), daemon_port, studio_port),
+                "expected main/iframe navigation allow for {allowed}"
+            );
+        }
 
         for blocked in [
             "http://127.0.0.1:54322/",
+            "http://127.0.0.1:9222/",
             "http://localhost:54321/",
+            "http://localhost:5175/",
             "https://example.com/",
             "file:///etc/passwd",
             "http://user:pass@127.0.0.1:54321/",
+            "http://user:pass@127.0.0.1:5175/",
             "tauri://evil.example/index.html",
             "javascript:alert(1)",
         ] {
             assert!(
-                !is_allowed_main_navigation(&Url::parse(blocked).unwrap(), port),
+                !is_allowed_main_navigation(&Url::parse(blocked).unwrap(), daemon_port, studio_port),
                 "expected main navigation block for {blocked}"
             );
         }
     }
 
     #[test]
-    fn new_window_classification_handles_loopback_popouts_and_external_https() {
+    fn new_window_classification_handles_daemon_and_studio_popouts_and_external_https() {
+        let daemon_port = 4199;
+        let studio_port = 5175;
         assert_eq!(
-            classify_new_window_url(&Url::parse("http://127.0.0.1:4199/output").unwrap()),
+            classify_new_window_url(
+                &Url::parse("http://127.0.0.1:4199/output").unwrap(),
+                daemon_port,
+                studio_port
+            ),
             NewWindowAction::LoopbackWebview(4199)
         );
         assert_eq!(
-            classify_new_window_url(&Url::parse("https://xpscapes.com/docs").unwrap()),
+            classify_new_window_url(
+                &Url::parse("http://127.0.0.1:5175/remote").unwrap(),
+                daemon_port,
+                studio_port
+            ),
+            NewWindowAction::LoopbackWebview(5175)
+        );
+        assert_eq!(
+            classify_new_window_url(
+                &Url::parse("https://xpscapes.com/docs").unwrap(),
+                daemon_port,
+                studio_port
+            ),
             NewWindowAction::ExternalBrowser
         );
         for denied in [
+            "http://127.0.0.1:9999/",
             "http://example.com/",
             "http://127.0.0.1/",
             "http://user@127.0.0.1:4199/",
@@ -772,7 +851,7 @@ mod tests {
             "javascript:void(0)",
         ] {
             assert_eq!(
-                classify_new_window_url(&Url::parse(denied).unwrap()),
+                classify_new_window_url(&Url::parse(denied).unwrap(), daemon_port, studio_port),
                 NewWindowAction::Deny,
                 "expected deny for {denied}"
             );
