@@ -6,6 +6,7 @@
   "type": "module",
   "scripts": {
     "start": "node src/server.ts",
+    "build:macos": "cargo build --release --manifest-path src-tauri/Cargo.toml --offline && node scripts/build-macos-app.mjs",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
   },
