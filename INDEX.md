@@ -80,6 +80,7 @@ Creator and repository CLIs.
 - [docs/packages/protocol/tree1.md](docs/packages/protocol/tree1.md) — contract for `tree1`, the source tree digest of a release: record, path rules, fold key and Unicode data, Git, copy and tar forms, and the test vectors
 - [docs/specs/pal-ebnf.md](docs/specs/pal-ebnf.md) — formal ISO-14977 EBNF and ABNF specification for Pal Lisp v2, `.scape` containers, and `csexp1` canonical encoding
 - [docs/specs/implementing-a-node-and-harness.md](docs/specs/implementing-a-node-and-harness.md) — clean-room polyglot implementation blueprint for verifiers, XP Scapes Nodes (`xpscapes-node@1`), and harnesses/players
+- [docs/specs/packages-and-venues.md](docs/specs/packages-and-venues.md) — specification for `xpscapes-pkg@1`, generalized `references[]`, two-layer namespacing, `xpscapes-lock@1` cryptographic pinning, `xpscapes-prompt@1`, and multi-artifact Venue channels
 - [docs/tooling/cli.md](docs/tooling/cli.md) — the `xpscapes` tool: keys, identity, releases, drafts of agents and the download
 - [docs/brand/](docs/brand/README.md) — brand bible: visual identity (`identity.md`), approved manifesto (`thesis.md`), experience design, and decisions (`changelog.md`); visual assets and design tokens live in [apps/site/public/brand/](apps/site/public/brand/tokens.json)
 - [roots/](roots/AGENTS.md) — historical Pal research archive (read-only; leave unchanged)
