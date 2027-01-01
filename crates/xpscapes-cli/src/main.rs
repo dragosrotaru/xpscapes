@@ -1,5 +1,6 @@
 //! `xpscapes-rs` — Pure-Rust CLI and benchmark harness spanning all 5 XP Scapes Pillars.
 
+use std::collections::BTreeMap;
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -7,14 +8,22 @@ use std::process::ExitCode;
 use std::thread;
 use std::time::Duration;
 
+use xpscapes_core::archive::MAX_BYTES;
 use xpscapes_core::{
     inspect_scape_files, pack_scape_dir, unpack_scape, verify_scape_manifest, ScapeInventory,
 };
 use xpscapes_node::{NodeConfig, NodeServer};
 use xpscapes_protocol::codec::{decode_base64, parse_json, JsonValue};
-use xpscapes_protocol::keylog::{verify_log, SignedKeylogEntry};
+use xpscapes_protocol::keylog::{verify_log, LogState, SignedKeylogEntry};
+use xpscapes_protocol::release_policy::{
+    parse_policy_content_json, policy_id, verify_release, OwnerPolicy, ReleaseSignature,
+    MAX_LOG_ENTRIES, MAX_RELEASE_BYTES, MAX_RELEASE_SIGNATURES,
+};
 use xpscapes_vault::{load_and_verify_identity, resolve_xps_home};
 use xpscapes_viewer::ScapeViewerSession;
+
+const MAX_PROOF_JSON_BYTES: u64 = 2 * 1024 * 1024;
+const MAX_TRUST_JSON_BYTES: u64 = 8 * 1024 * 1024;
 
 fn print_help() {
     println!(
@@ -24,8 +33,8 @@ xpscapes-rs — Pure-Rust XP Scapes CLI & Benchmark Harness (Zero External Depen
 COMMANDS (Grouped by the 5 Functional Pillars):
 
   1. VERIFICATION (xpscapes-protocol + xpscapes-core)
-     verify <file.scape> [--proof <file.proof.json>] [--expected <sha256:...>] [--json]
-         Offline verification of a .scape archive manifest, entry SHA-256 digests, and optional proof.
+     verify <file.scape> [--proof <file.proof.json> --trust <file.trust.json>] [--expected <sha256:...>] [--json]
+         Offline verification of a .scape archive manifest, entry SHA-256 digests, and signed release proof.
 
   2. VIEWING & BENCHMARKING (xpscapes-viewer)
      bench <dir-or-file.scape> [--frames 240] [--width 320] [--height 180] [--json]
@@ -85,6 +94,22 @@ fn run(args: &[String]) -> Result<(), String> {
     }
 }
 
+fn read_bounded_bytes(path: &Path, max_bytes: u64, label: &str) -> Result<Vec<u8>, String> {
+    let meta = fs::metadata(path)
+        .map_err(|e| format!("Cannot stat {label} {}: {e}", path.display()))?;
+    if !meta.is_file() {
+        return Err(format!("{label} {} is not a regular file.", path.display()));
+    }
+    if meta.len() > max_bytes {
+        return Err(format!(
+            "{label} {} exceeds maximum size ({} > {max_bytes} bytes).",
+            path.display(),
+            meta.len()
+        ));
+    }
+    fs::read(path).map_err(|e| format!("Cannot read {label} {}: {e}", path.display()))
+}
+
 fn load_scape_for_read(path: &Path) -> Result<(String, ScapeInventory, Vec<u8>), String> {
     if path.is_dir() {
         let packed = pack_scape_dir(path).map_err(|e| e.to_string())?;
@@ -92,17 +117,172 @@ fn load_scape_for_read(path: &Path) -> Result<(String, ScapeInventory, Vec<u8>),
         let inv = inspect_scape_files(&unpacked.files).map_err(|e| e.to_string())?;
         Ok((packed.id, inv, packed.data))
     } else {
-        let bytes =
-            fs::read(path).map_err(|e| format!("Cannot read {}: {e}", path.display()))?;
+        let bytes = read_bounded_bytes(path, MAX_BYTES as u64, "archive")?;
         let unpacked = unpack_scape(&bytes, None).map_err(|e| e.to_string())?;
         let inv = inspect_scape_files(&unpacked.files).map_err(|e| e.to_string())?;
         Ok((unpacked.id, inv, bytes))
     }
 }
 
+#[derive(Debug)]
+struct VerifiedProofSummary {
+    release_id: String,
+    policy_id: String,
+    owners: Vec<String>,
+}
+
+fn parse_signed_log_array(arr: &[JsonValue]) -> Result<Vec<SignedKeylogEntry>, String> {
+    if arr.is_empty() || arr.len() > MAX_LOG_ENTRIES {
+        return Err("Key log must contain between 1 and 128 entries.".into());
+    }
+    let mut entries = Vec::with_capacity(arr.len());
+    for item in arr {
+        let b64 = item
+            .get("bytes")
+            .and_then(JsonValue::as_str)
+            .ok_or_else(|| "Key log entry missing base64 `bytes`.".to_owned())?;
+        let sigs = item
+            .get("signatures")
+            .and_then(JsonValue::as_array)
+            .ok_or_else(|| "Key log entry missing `signatures` array.".to_owned())?;
+        let raw_b = decode_base64(b64).map_err(|e| format!("Invalid keylog base64: {e}"))?;
+        let mut signatures = Vec::with_capacity(sigs.len());
+        for s in sigs {
+            signatures.push(
+                s.as_str()
+                    .ok_or_else(|| "Key log signature must be a string.".to_owned())?
+                    .to_owned(),
+            );
+        }
+        entries.push(SignedKeylogEntry {
+            bytes: raw_b,
+            signatures,
+        });
+    }
+    Ok(entries)
+}
+
+/// Real cryptographic verification of a `.proof.json` (`{ bytes, signatures }`) against a `.trust.json`
+/// (`{ policy, logs }`) using `xpscapes_protocol::release_policy::verify_release`.
+/// Strictly fail-closed on empty/missing fields, untrusted signers, invalid signatures, or manifest mismatch.
+fn verify_proof_against_manifest(
+    proof_json: &str,
+    trust_json: &str,
+    expected_manifest_id: &str,
+) -> Result<VerifiedProofSummary, String> {
+    let proof_val =
+        parse_json(proof_json).map_err(|e| format!("Invalid proof JSON: {e}"))?;
+    let bytes_b64 = proof_val
+        .get("bytes")
+        .and_then(JsonValue::as_str)
+        .ok_or_else(|| "Proof JSON missing required base64 `bytes` of signed release record.".to_owned())?;
+    let record_bytes = decode_base64(bytes_b64)
+        .map_err(|e| format!("Invalid base64 in proof `bytes`: {e}"))?;
+    if record_bytes.is_empty() || record_bytes.len() > MAX_RELEASE_BYTES {
+        return Err("Proof release record bytes are empty or exceed 64 KiB.".into());
+    }
+
+    let sigs_arr = proof_val
+        .get("signatures")
+        .and_then(JsonValue::as_array)
+        .filter(|a| !a.is_empty() && a.len() <= MAX_RELEASE_SIGNATURES)
+        .ok_or_else(|| "Proof JSON missing non-empty `signatures` array.".to_owned())?;
+    let mut signatures = Vec::with_capacity(sigs_arr.len());
+    for s in sigs_arr {
+        let person = s
+            .get("person")
+            .and_then(JsonValue::as_str)
+            .ok_or_else(|| "Proof signature missing `person`.".to_owned())?;
+        let key = s
+            .get("key")
+            .and_then(JsonValue::as_str)
+            .ok_or_else(|| "Proof signature missing `key`.".to_owned())?;
+        let signature = s
+            .get("signature")
+            .and_then(JsonValue::as_str)
+            .ok_or_else(|| "Proof signature missing `signature`.".to_owned())?;
+        signatures.push(ReleaseSignature {
+            person: person.to_owned(),
+            key: key.to_owned(),
+            signature: signature.to_owned(),
+        });
+    }
+
+    // Parse & verify trust file (`{ policy, logs }`).
+    let trust_val =
+        parse_json(trust_json).map_err(|e| format!("Invalid trust JSON: {e}"))?;
+    let policy_val = trust_val
+        .get("policy")
+        .ok_or_else(|| "Trust JSON missing required `policy` object.".to_owned())?;
+    let policy_content = parse_policy_content_json(policy_val)
+        .map_err(|e| format!("Invalid ownership policy in trust JSON: {e}"))?;
+    let pid = policy_id(&policy_content)
+        .map_err(|e| format!("Cannot derive policy1 ID: {e}"))?;
+    let owner_policy = OwnerPolicy {
+        id: pid.clone(),
+        content: policy_content,
+    };
+
+    let logs_arr = trust_val
+        .get("logs")
+        .and_then(JsonValue::as_array)
+        .filter(|a| !a.is_empty())
+        .ok_or_else(|| "Trust JSON missing non-empty `logs` array of owner key logs.".to_owned())?;
+    let mut verified_logs: BTreeMap<String, LogState> = BTreeMap::new();
+    for raw_log in logs_arr {
+        let arr = raw_log
+            .as_array()
+            .ok_or_else(|| "Each entry in trust `logs` must be an array of signed keylog entries.".to_owned())?;
+        let entries = parse_signed_log_array(arr)?;
+        let log_state = verify_log(&entries)
+            .map_err(|e| format!("Owner key log in trust JSON failed verification: {e}"))?;
+        if verified_logs.contains_key(&log_state.person) {
+            return Err(format!(
+                "Trust JSON contains duplicate key logs for {}.",
+                log_state.person
+            ));
+        }
+        verified_logs.insert(log_state.person.clone(), log_state);
+    }
+
+    // Execute full protocol release verification (verify-before-parse SSHSIG + policy quorum + device checks).
+    let check = verify_release(
+        &record_bytes,
+        &signatures,
+        &verified_logs,
+        &owner_policy,
+        None,
+        None,
+    );
+    if check.status != "verified" {
+        return Err(format!(
+            "Release proof verification FAILED ({}): {}",
+            check.status,
+            check.reason.unwrap_or_else(|| "unknown reason".into())
+        ));
+    }
+
+    let signed_manifest = check
+        .manifest
+        .as_deref()
+        .ok_or_else(|| "Verified release record contained no manifest digest.".to_owned())?;
+    if signed_manifest != expected_manifest_id {
+        return Err(format!(
+            "Release proof manifest mismatch: proof signs {signed_manifest}, archive is {expected_manifest_id}."
+        ));
+    }
+
+    Ok(VerifiedProofSummary {
+        release_id: check.id.unwrap_or_default(),
+        policy_id: pid,
+        owners: owner_policy.content.owners,
+    })
+}
+
 fn cmd_verify(args: &[String]) -> Result<(), String> {
     let mut target: Option<PathBuf> = None;
     let mut proof_path: Option<PathBuf> = None;
+    let mut trust_path: Option<PathBuf> = None;
     let mut expected: Option<String> = None;
     let mut as_json = false;
 
@@ -115,6 +295,13 @@ fn cmd_verify(args: &[String]) -> Result<(), String> {
                     .get(i)
                     .ok_or_else(|| "--proof requires a file path.".to_owned())?;
                 proof_path = Some(PathBuf::from(p));
+            }
+            "--trust" => {
+                i += 1;
+                let p = args
+                    .get(i)
+                    .ok_or_else(|| "--trust requires a file path.".to_owned())?;
+                trust_path = Some(PathBuf::from(p));
             }
             "--expected" => {
                 i += 1;
@@ -137,82 +324,58 @@ fn cmd_verify(args: &[String]) -> Result<(), String> {
         i += 1;
     }
 
-    let path = target.ok_or_else(|| "Usage: xpscapes-rs verify <file.scape> [--proof <file.proof.json>]".to_owned())?;
-    let bytes = fs::read(&path).map_err(|e| format!("Cannot read {}: {e}", path.display()))?;
+    let path = target.ok_or_else(|| {
+        "Usage: xpscapes-rs verify <file.scape> [--proof <file.proof.json> --trust <file.trust.json>]".to_owned()
+    })?;
+    let bytes = read_bounded_bytes(&path, MAX_BYTES as u64, "archive")?;
     let (manifest_id, rows) =
         verify_scape_manifest(&bytes, expected.as_deref()).map_err(|e| e.to_string())?;
 
-    let mut proof_verified = false;
-    let mut proof_person: Option<String> = None;
+    let mut verified_proof: Option<VerifiedProofSummary> = None;
     if let Some(pp) = proof_path {
-        let raw = fs::read_to_string(&pp)
-            .map_err(|e| format!("Cannot read proof {}: {e}", pp.display()))?;
-        let val = parse_json(&raw).map_err(|e| format!("Invalid proof JSON: {e}"))?;
-        if let Some(pm) = val.get("manifest").and_then(JsonValue::as_str) {
-            if pm != manifest_id {
-                return Err(format!(
-                    "Proof manifest mismatch: proof names {pm}, archive is {manifest_id}."
-                ));
-            }
-        }
-        if let Some(log_arr) = val.get("keylog").and_then(JsonValue::as_array) {
-            let mut entries = Vec::with_capacity(log_arr.len());
-            for item in log_arr {
-                let b64 = item
-                    .get("bytes")
-                    .and_then(JsonValue::as_str)
-                    .ok_or_else(|| "Proof keylog entry missing bytes.".to_owned())?;
-                let sigs = item
-                    .get("signatures")
-                    .and_then(JsonValue::as_array)
-                    .ok_or_else(|| "Proof keylog entry missing signatures.".to_owned())?;
-                let raw_b =
-                    decode_base64(b64).map_err(|e| format!("Invalid base64 in proof: {e}"))?;
-                let mut signatures = Vec::with_capacity(sigs.len());
-                for s in sigs {
-                    signatures.push(
-                        s.as_str()
-                            .ok_or_else(|| "Proof signature must be a string.".to_owned())?
-                            .to_owned(),
-                    );
-                }
-                entries.push(SignedKeylogEntry {
-                    bytes: raw_b,
-                    signatures,
-                });
-            }
-            let state = verify_log(&entries)
-                .map_err(|e| format!("Proof keylog failed verification: {e}"))?;
-            proof_person = Some(state.person);
-        }
-        proof_verified = true;
+        let tp = trust_path.ok_or_else(|| {
+            "Verifying --proof requires --trust <file.trust.json> containing the trusted ownership policy and owner key logs (fail-closed).".to_owned()
+        })?;
+        let proof_bytes = read_bounded_bytes(&pp, MAX_PROOF_JSON_BYTES, "proof")?;
+        let proof_raw = std::str::from_utf8(&proof_bytes)
+            .map_err(|_| "Proof file is not valid UTF-8.".to_owned())?;
+        let trust_bytes = read_bounded_bytes(&tp, MAX_TRUST_JSON_BYTES, "trust")?;
+        let trust_raw = std::str::from_utf8(&trust_bytes)
+            .map_err(|_| "Trust file is not valid UTF-8.".to_owned())?;
+        verified_proof = Some(verify_proof_against_manifest(
+            proof_raw,
+            trust_raw,
+            &manifest_id,
+        )?);
+    } else if trust_path.is_some() {
+        return Err("--trust requires --proof <file.proof.json>.".into());
     }
 
     if as_json {
-        let person_json = match &proof_person {
-            Some(p) => format!("\"{}\"", escape_json(p)),
-            None => "null".into(),
+        let (proof_verified, release_id_json, policy_id_json) = match &verified_proof {
+            Some(vp) => (
+                true,
+                format!("\"{}\"", escape_json(&vp.release_id)),
+                format!("\"{}\"", escape_json(&vp.policy_id)),
+            ),
+            None => (false, "null".into(), "null".into()),
         };
         println!(
-            "{{\"ok\":true,\"manifest_id\":\"{}\",\"files\":{},\"bytes\":{},\"proof_verified\":{},\"person\":{}}}",
+            "{{\"ok\":true,\"manifest_id\":\"{}\",\"files\":{},\"bytes\":{},\"proof_verified\":{},\"release_id\":{},\"policy_id\":{}}}",
             escape_json(&manifest_id),
             rows.len(),
             bytes.len(),
             proof_verified,
-            person_json,
+            release_id_json,
+            policy_id_json,
         );
     } else {
         println!("OK — verified {}", path.display());
         println!("  Manifest: {}", manifest_id);
         println!("  Files:    {} ({} bytes)", rows.len(), bytes.len());
-        if proof_verified {
-            println!(
-                "  Proof:    verified{}",
-                proof_person
-                    .as_deref()
-                    .map(|p| format!(" ({p})"))
-                    .unwrap_or_default()
-            );
+        if let Some(vp) = &verified_proof {
+            println!("  Proof:    VERIFIED ({})", vp.release_id);
+            println!("  Policy:   {} ({} owner(s))", vp.policy_id, vp.owners.len());
         }
     }
     Ok(())
@@ -233,7 +396,8 @@ fn cmd_inspect(args: &[String]) -> Result<(), String> {
             }
         }
     }
-    let path = target.ok_or_else(|| "Usage: xpscapes-rs inspect <dir-or-file.scape> [--json]".to_owned())?;
+    let path = target
+        .ok_or_else(|| "Usage: xpscapes-rs inspect <dir-or-file.scape> [--json]".to_owned())?;
     let (manifest_id, inv, archive_bytes) = load_scape_for_read(&path)?;
 
     if as_json {
@@ -389,8 +553,7 @@ fn cmd_bench(args: &[String]) -> Result<(), String> {
     let mut session = if path.is_dir() {
         ScapeViewerSession::from_scape_dir(&path, width, height).map_err(|e| e.to_string())?
     } else {
-        let bytes =
-            fs::read(&path).map_err(|e| format!("Cannot read {}: {e}", path.display()))?;
+        let bytes = read_bounded_bytes(&path, MAX_BYTES as u64, "archive")?;
         ScapeViewerSession::from_scape_bytes(&bytes, None, width, height)
             .map_err(|e| e.to_string())?
     };
@@ -401,14 +564,20 @@ fn cmd_bench(args: &[String]) -> Result<(), String> {
     if as_json {
         println!("{}", report.to_json());
     } else {
-        println!("Benchmark: {} ({}x{}, {} frames)", report.title, report.width, report.height, report.frames);
+        println!(
+            "Benchmark: {} ({}x{}, {} frames)",
+            report.title, report.width, report.height, report.frames
+        );
         println!("  Manifest: {}", report.manifest_id);
         println!("  Scene:    {}", report.scene);
         println!(
             "  Latency:  min={:.2}us  p50={:.2}us  p95={:.2}us  p99={:.2}us  max={:.2}us",
             report.min_us, report.p50_us, report.p95_us, report.p99_us, report.max_us
         );
-        println!("  FPS:      {:.2} (total {:.2} ms)", report.effective_fps, report.total_ms);
+        println!(
+            "  FPS:      {:.2} (total {:.2} ms)",
+            report.effective_fps, report.total_ms
+        );
         println!("  Checksum: {}", report.frame_checksum);
     }
     Ok(())
@@ -532,9 +701,15 @@ fn escape_json(s: &str) -> String {
         match ch {
             '"' => out.push_str("\\\""),
             '\\' => out.push_str("\\\\"),
+            '\u{08}' => out.push_str("\\b"),
+            '\u{0C}' => out.push_str("\\f"),
             '\n' => out.push_str("\\n"),
             '\r' => out.push_str("\\r"),
             '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => {
+                use std::fmt::Write;
+                let _ = write!(out, "\\u{:04x}", c as u32);
+            }
             c => out.push(c),
         }
     }
@@ -544,6 +719,8 @@ fn escape_json(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use xpscapes_protocol::codec::encode_base64;
+    use xpscapes_protocol::sha256::from_hex;
 
     #[test]
     fn cli_inspect_and_bench_first_light() {
@@ -563,5 +740,180 @@ mod tests {
             "--json".into(),
         ])
         .unwrap();
+    }
+
+    #[test]
+    fn verify_proof_fails_closed_on_empty_or_tampered_json_and_passes_real_signed_vector() {
+        let manifest_dummy = format!("sha256:{}", "0".repeat(64));
+
+        // Empty proof `{}` MUST fail closed!
+        assert!(verify_proof_against_manifest("{}", "{}", &manifest_dummy).is_err());
+
+        // Real signed release vector from packages/protocol/test-vectors/release-signed-v1.json
+        let vec_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../packages/protocol/test-vectors/release-signed-v1.json");
+        let doc = parse_json(&fs::read_to_string(&vec_path).unwrap()).unwrap();
+        let cases = doc.get("cases").unwrap().as_array().unwrap();
+        let valid_case = cases
+            .iter()
+            .find(|c| {
+                c.get("name").and_then(JsonValue::as_str) == Some("one owner of one signs")
+            })
+            .expect("valid signed release case");
+
+        let record_bytes = from_hex(valid_case.get("record").unwrap().as_str().unwrap()).unwrap();
+        let expected_manifest = valid_case
+            .get("check")
+            .unwrap()
+            .get("manifest")
+            .unwrap()
+            .as_str()
+            .unwrap();
+        let sigs = valid_case.get("signatures").unwrap().as_array().unwrap();
+        let mut sigs_json = String::from("[");
+        for (i, s) in sigs.iter().enumerate() {
+            if i > 0 {
+                sigs_json.push(',');
+            }
+            sigs_json.push_str(&format!(
+                "{{\"person\":\"{}\",\"key\":\"{}\",\"signature\":\"{}\"}}",
+                escape_json(s.get("person").unwrap().as_str().unwrap()),
+                escape_json(s.get("key").unwrap().as_str().unwrap()),
+                escape_json(s.get("signature").unwrap().as_str().unwrap()),
+            ));
+        }
+        sigs_json.push(']');
+        let proof_json = format!(
+            "{{\"bytes\":\"{}\",\"signatures\":{sigs_json}}}",
+            encode_base64(&record_bytes)
+        );
+
+        let policy_obj = valid_case
+            .get("steps")
+            .unwrap()
+            .as_array()
+            .unwrap()[0]
+            .get("policy")
+            .unwrap();
+        let owners = policy_obj.get("owners").unwrap().as_array().unwrap();
+        let threshold = policy_obj.get("threshold").unwrap().as_f64().unwrap() as i64;
+        let owners_json: Vec<String> = owners
+            .iter()
+            .map(|o| format!("\"{}\"", escape_json(o.as_str().unwrap())))
+            .collect();
+
+        let log_names = valid_case.get("logs").unwrap().as_array().unwrap();
+        let mut logs_json = String::from("[");
+        for (i, ln) in log_names.iter().enumerate() {
+            if i > 0 {
+                logs_json.push(',');
+            }
+            let entries = doc
+                .get("logs")
+                .unwrap()
+                .get(ln.as_str().unwrap())
+                .unwrap()
+                .get("entries")
+                .unwrap()
+                .as_array()
+                .unwrap();
+            logs_json.push('[');
+            for (j, e) in entries.iter().enumerate() {
+                if j > 0 {
+                    logs_json.push(',');
+                }
+                let eb = from_hex(e.get("bytes").unwrap().as_str().unwrap()).unwrap();
+                let es: Vec<String> = e
+                    .get("signatures")
+                    .unwrap()
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|s| format!("\"{}\"", escape_json(s.as_str().unwrap())))
+                    .collect();
+                logs_json.push_str(&format!(
+                    "{{\"bytes\":\"{}\",\"signatures\":[{}]}}",
+                    encode_base64(&eb),
+                    es.join(",")
+                ));
+            }
+            logs_json.push(']');
+        }
+        logs_json.push(']');
+
+        let trust_json = format!(
+            "{{\"policy\":{{\"owners\":[{}],\"threshold\":{threshold}}},\"logs\":{logs_json}}}",
+            owners_json.join(",")
+        );
+
+        // 1. Real valid proof + trust + matching manifest MUST PASS!
+        let verified =
+            verify_proof_against_manifest(&proof_json, &trust_json, expected_manifest).unwrap();
+        assert!(!verified.release_id.is_empty());
+
+        // 2. Wrong archive manifest MUST FAIL!
+        let err = verify_proof_against_manifest(
+            &proof_json,
+            &trust_json,
+            &format!("sha256:{}", "f".repeat(64)),
+        )
+        .unwrap_err();
+        assert!(err.contains("manifest mismatch"));
+
+        // 3. Tampered release bytes MUST FAIL!
+        let mut tampered_bytes = record_bytes.clone();
+        tampered_bytes[0] ^= 0x01;
+        let tampered_proof = format!(
+            "{{\"bytes\":\"{}\",\"signatures\":{sigs_json}}}",
+            encode_base64(&tampered_bytes)
+        );
+        assert!(
+            verify_proof_against_manifest(&tampered_proof, &trust_json, expected_manifest).is_err()
+        );
+    }
+
+    #[test]
+    fn cli_verify_rejects_empty_proof_and_missing_trust() {
+        let tmp = env::temp_dir().join(format!("xps-cli-verify-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).unwrap();
+
+        let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let fl = repo_root.join("examples/first-light");
+        let scape_path = tmp.join("first-light.scape");
+        let empty_proof = tmp.join("empty.proof.json");
+        let empty_trust = tmp.join("empty.trust.json");
+        fs::write(&empty_proof, "{}").unwrap();
+        fs::write(&empty_trust, "{}").unwrap();
+
+        run(&[
+            "pack".into(),
+            fl.to_string_lossy().into_owned(),
+            "--out".into(),
+            scape_path.to_string_lossy().into_owned(),
+        ])
+        .unwrap();
+
+        // Missing --trust fails closed
+        assert!(run(&[
+            "verify".into(),
+            scape_path.to_string_lossy().into_owned(),
+            "--proof".into(),
+            empty_proof.to_string_lossy().into_owned(),
+        ])
+        .is_err());
+
+        // Empty {} proof + {} trust fails closed
+        assert!(run(&[
+            "verify".into(),
+            scape_path.to_string_lossy().into_owned(),
+            "--proof".into(),
+            empty_proof.to_string_lossy().into_owned(),
+            "--trust".into(),
+            empty_trust.to_string_lossy().into_owned(),
+        ])
+        .is_err());
+
+        let _ = fs::remove_dir_all(&tmp);
     }
 }

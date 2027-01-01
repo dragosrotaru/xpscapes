@@ -7,7 +7,7 @@
 //! - Ciphertext IDs: `cipher1:<64 hex SHA-256 of raw XPV1 STREAM bytes>`.
 //! - STREAM chunk framing: `"XPV1"` (4B) || `salt` (32B) || repeated `[len: u32 BE <= 65536][ct: len][tag: 16B]`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use crate::csexp1::{
@@ -100,6 +100,13 @@ pub fn compute_ciphertext_id(cipher_bytes: &[u8]) -> String {
 /// Parses and validates a canonical `csexp1` `vault-envelope@1` key envelope.
 pub fn parse_vault_envelope(bytes: &[u8]) -> Result<VaultEnvelope, VaultEnvelopeError> {
     let root = decode_canonical(bytes).map_err(|e| VaultEnvelopeError(e.to_string()))?;
+    let reencoded =
+        encode_canonical(&root).map_err(|e| VaultEnvelopeError(e.to_string()))?;
+    if reencoded.as_slice() != bytes {
+        return Err(VaultEnvelopeError(
+            "Vault key envelope is not in canonical csexp1 form.".into(),
+        ));
+    }
     let rec = read_canonical_record(&root, Some(VAULT_ENVELOPE_TAG))
         .map_err(|e| VaultEnvelopeError(format!("Malformed vault key envelope: {e}")))?;
 
@@ -151,6 +158,7 @@ pub fn parse_vault_envelope(bytes: &[u8]) -> Result<VaultEnvelope, VaultEnvelope
         "wrappedCek",
     ];
     let mut stanzas = Vec::with_capacity(raw_stanzas.len());
+    let mut seen_recipients = BTreeSet::new();
     for item in raw_stanzas {
         let srec = read_canonical_record(item, Some(VAULT_STANZA_TAG))
             .map_err(|_| VaultEnvelopeError("Malformed vault key stanza.".into()))?;
@@ -166,6 +174,11 @@ pub fn parse_vault_envelope(bytes: &[u8]) -> Result<VaultEnvelope, VaultEnvelope
             return Err(VaultEnvelopeError(
                 "Stanza recipientId must be vaultkey1:<32 hex>.".into(),
             ));
+        }
+        if !seen_recipients.insert(recipient_id.clone()) {
+            return Err(VaultEnvelopeError(format!(
+                "Duplicate recipientId stanza in vault envelope: {recipient_id}"
+            )));
         }
         let CanonicalValue::Str(suite) = &srec.fields["suite"] else {
             return Err(VaultEnvelopeError("Malformed stanza suite.".into()));
@@ -240,6 +253,7 @@ pub fn encode_vault_envelope(
     sorted.sort_by(|a, b| a.recipient_id.as_bytes().cmp(b.recipient_id.as_bytes()));
 
     let mut stanza_nodes = Vec::with_capacity(sorted.len());
+    let mut seen_recipients = BTreeSet::new();
     for s in sorted {
         if s.suite != VAULT_KEM_SUITE {
             return Err(VaultEnvelopeError(format!(
@@ -251,6 +265,12 @@ pub fn encode_vault_envelope(
             return Err(VaultEnvelopeError(
                 "Invalid recipientId (expected vaultkey1:<32 hex>).".into(),
             ));
+        }
+        if !seen_recipients.insert(s.recipient_id.as_str()) {
+            return Err(VaultEnvelopeError(format!(
+                "Duplicate recipientId in vault envelope: {}",
+                s.recipient_id
+            )));
         }
         let mut sf = BTreeMap::new();
         sf.insert(
@@ -354,6 +374,13 @@ pub fn parse_private_cas_manifest(
     bytes: &[u8],
 ) -> Result<Vec<PrivateManifestEntry>, VaultEnvelopeError> {
     let root = decode_canonical(bytes).map_err(|e| VaultEnvelopeError(e.to_string()))?;
+    let reencoded =
+        encode_canonical(&root).map_err(|e| VaultEnvelopeError(e.to_string()))?;
+    if reencoded.as_slice() != bytes {
+        return Err(VaultEnvelopeError(
+            "Private CAS manifest is not in canonical csexp1 form.".into(),
+        ));
+    }
     let rec = read_canonical_record(&root, Some(VAULT_PRIVATE_MANIFEST_TAG))
         .map_err(|e| VaultEnvelopeError(format!("Invalid private CAS manifest: {e}")))?;
     if rec.fields.len() != 1 || !rec.fields.contains_key("entries") {

@@ -170,12 +170,13 @@ pub fn read_scape_header(source: &str) -> Result<ScapeHeader, HeaderError> {
 }
 
 /// Inspects an in-memory map of Scape files (`scape.pal`, `content/**`, `statements/**`).
-pub fn inspect_scape_files(
-    files: &BTreeMap<String, Vec<u8>>,
+pub fn inspect_scape_files<B: AsRef<[u8]>>(
+    files: &BTreeMap<String, B>,
 ) -> Result<ScapeInventory, HeaderError> {
     let raw_header = files
         .get("scape.pal")
-        .ok_or_else(|| HeaderError("Missing scape.pal in Scape files.".into()))?;
+        .ok_or_else(|| HeaderError("Missing scape.pal in Scape files.".into()))?
+        .as_ref();
     let header_str = std::str::from_utf8(raw_header)
         .map_err(|_| HeaderError("scape.pal is not valid UTF-8.".into()))?;
     let header = read_scape_header(header_str)?;
@@ -190,7 +191,8 @@ pub fn inspect_scape_files(
     let mut statements = Vec::new();
     let mut total_bytes = 0usize;
 
-    for (path, bytes) in files {
+    for (path, raw_bytes) in files {
+        let bytes = raw_bytes.as_ref();
         total_bytes = total_bytes.saturating_add(bytes.len());
         if path == "content/tempo.pal" {
             if let Ok(text) = std::str::from_utf8(bytes) {

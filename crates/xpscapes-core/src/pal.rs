@@ -48,7 +48,7 @@ impl PartialEq for PalExpr {
 pub struct SpannedExpr {
     pub expr: PalExpr,
     pub span: Span,
-    pub children: Vec<SpannedExpr>,
+    pub child_spans: Vec<Span>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -329,7 +329,12 @@ fn tokenize(source: &str) -> Result<Vec<Token>, PalError> {
     Ok(out)
 }
 
-fn parse_node(tokens: &[Token], at: &mut usize, depth: usize) -> Result<SpannedExpr, PalError> {
+/// Linear O(n) single-pass parser with zero subtree cloning even at depth 256.
+fn parse_expr_linear(
+    tokens: &[Token],
+    at: &mut usize,
+    depth: usize,
+) -> Result<(PalExpr, Span, Vec<Span>), PalError> {
     let tok = tokens
         .get(*at)
         .ok_or_else(|| PalError::new("A parenthesis is not closed.", None))?;
@@ -340,11 +345,7 @@ fn parse_node(tokens: &[Token], at: &mut usize, depth: usize) -> Result<SpannedE
             "There is a \")\" with no \"(\" before it.",
             Some(tok.span),
         )),
-        TokenKind::String(s) => Ok(SpannedExpr {
-            expr: PalExpr::String(s.clone()),
-            span: tok.span,
-            children: Vec::new(),
-        }),
+        TokenKind::String(s) => Ok((PalExpr::String(s.clone()), tok.span, Vec::new())),
         TokenKind::Atom(atom) => {
             let expr = if atom == "true" {
                 PalExpr::Bool(true)
@@ -357,9 +358,9 @@ fn parse_node(tokens: &[Token], at: &mut usize, depth: usize) -> Result<SpannedE
                     PalExpr::Keyword(kw.to_owned())
                 }
             } else if is_pal_number(atom) {
-                let value: f64 = atom
-                    .parse()
-                    .map_err(|_| PalError::new(format!("The number {atom} is invalid."), Some(tok.span)))?;
+                let value: f64 = atom.parse().map_err(|_| {
+                    PalError::new(format!("The number {atom} is invalid."), Some(tok.span))
+                })?;
                 if !value.is_finite() {
                     return Err(PalError::new(
                         format!("The number {atom} is too large."),
@@ -370,11 +371,7 @@ fn parse_node(tokens: &[Token], at: &mut usize, depth: usize) -> Result<SpannedE
             } else {
                 PalExpr::Symbol(atom.clone())
             };
-            Ok(SpannedExpr {
-                expr,
-                span: tok.span,
-                children: Vec::new(),
-            })
+            Ok((expr, tok.span, Vec::new()))
         }
         TokenKind::LParen => {
             if depth >= MAX_PARSE_DEPTH {
@@ -383,8 +380,8 @@ fn parse_node(tokens: &[Token], at: &mut usize, depth: usize) -> Result<SpannedE
                     Some(tok.span),
                 ));
             }
-            let mut children = Vec::new();
             let mut exprs = Vec::new();
+            let mut child_spans = Vec::new();
             loop {
                 let next = tokens
                     .get(*at)
@@ -398,21 +395,17 @@ fn parse_node(tokens: &[Token], at: &mut usize, depth: usize) -> Result<SpannedE
                         line: tok.span.line,
                         col: tok.span.col,
                     };
-                    return Ok(SpannedExpr {
-                        expr: PalExpr::List(exprs),
-                        span,
-                        children,
-                    });
+                    return Ok((PalExpr::List(exprs), span, child_spans));
                 }
-                let child = parse_node(tokens, at, depth + 1)?;
-                exprs.push(child.expr.clone());
-                children.push(child);
+                let (child_expr, child_span, _) = parse_expr_linear(tokens, at, depth + 1)?;
+                exprs.push(child_expr);
+                child_spans.push(child_span);
             }
         }
     }
 }
 
-/// Parses a single Pal Lisp v2 form with source spans.
+/// Parses a single Pal Lisp v2 form with source spans in O(n) time and memory.
 pub fn parse_pal_with_spans(source: &str) -> Result<SpannedExpr, PalError> {
     let source = source.strip_prefix('\u{FEFF}').unwrap_or(source);
     let tokens = tokenize(source)?;
@@ -420,14 +413,18 @@ pub fn parse_pal_with_spans(source: &str) -> Result<SpannedExpr, PalError> {
         return Err(PalError::new("The file is empty.", None));
     }
     let mut at = 0usize;
-    let node = parse_node(&tokens, &mut at, 0)?;
+    let (expr, span, child_spans) = parse_expr_linear(&tokens, &mut at, 0)?;
     if at < tokens.len() {
         return Err(PalError::new(
             "The file has more than one form. Put them in one list.",
             Some(tokens[at].span),
         ));
     }
-    Ok(node)
+    Ok(SpannedExpr {
+        expr,
+        span,
+        child_spans,
+    })
 }
 
 /// Parses a single Pal Lisp v2 form.

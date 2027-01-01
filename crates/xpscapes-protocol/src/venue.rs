@@ -27,7 +27,7 @@ use crate::sha256::{
 use crate::sshsig::{
     key_line, read_public_key, verify_signature, SshSigPolicy, SshSigResult, XPSCAPES_APPLICATION,
 };
-use crate::suites::{suite_info, Custody};
+use crate::suites::{meets_human_custody, suite_info, Suite};
 use crate::tree::is_nfc;
 
 pub const VENUE_NAMESPACE: &str = "xpscapes-venue@1";
@@ -820,18 +820,19 @@ pub fn decode_venue_record(bytes: &[u8], now_ms: i64) -> Result<VenueRecord, Ven
     Ok(VenueRecord { body, venue })
 }
 
-/// Cryptographically verifies a curator's signed `xpscapes-venue@1` statement using
-/// STRICT VERIFY-BEFORE-PARSE (SSHSIG verified over raw bytes BEFORE decoding `csexp1`).
-pub fn verify_signed_venue_statement<F>(
+/// Result of pre-verifying a venue statement's SSHSIG signature before parsing `csexp1` bytes.
+#[derive(Debug, Clone)]
+pub struct PreVerifiedVenue {
+    pub record_bytes: Vec<u8>,
+    pub normalized_key: String,
+    pub pub_key: crate::sshsig::PublicKey,
+}
+
+/// Verifies the raw SSHSIG signature of a `SignedVenueStatement` BEFORE parsing `csexp1` bytes
+/// (so callers such as `xpscapes-node` can run expensive cryptographic checks outside any lock).
+pub fn verify_venue_signature_only(
     stmt: &SignedVenueStatement,
-    previous: Option<&PreviousVenue>,
-    now_ms: i64,
-    require_hardware: bool,
-    verify_curator: F,
-) -> Result<VerifiedVenueStatement, VenueError>
-where
-    F: FnOnce(&str) -> Option<LogState>,
-{
+) -> Result<PreVerifiedVenue, VenueError> {
     if stmt.signer.signature.len() > MAX_VENUE_SIGNATURE_CHARS
         || stmt.signer.key.len() > MAX_VENUE_KEY_CHARS
     {
@@ -855,25 +856,45 @@ where
     let pub_key = read_public_key(&normalized_key)
         .map_err(|_| VenueError::BadRequest("Invalid signer public key in venue statement.".into()))?;
 
-    // STRICT VERIFY-BEFORE-PARSE: verify SSHSIG over raw bytes BEFORE decoding `csexp1`!
+    // STRICT VERIFY-BEFORE-PARSE: always require UP (`present: true`) and UV (`verified: true`)
+    // matching `apps/node/src/modules/venues/_domain/venue.ts`.
     let policy = SshSigPolicy {
         namespace: VENUE_NAMESPACE.to_owned(),
-        key: pub_key.blob,
+        key: pub_key.blob.clone(),
         application: XPSCAPES_APPLICATION.to_owned(),
-        present: require_hardware,
-        verified: require_hardware,
+        present: true,
+        verified: true,
         counter_above: None,
     };
     match verify_signature(&stmt.signer.signature, &record_bytes, &policy) {
-        SshSigResult::Valid { .. } => {}
-        SshSigResult::Invalid(reason) | SshSigResult::Unsupported(reason) => {
-            return Err(VenueError::Forbidden(format!(
-                "venue signature invalid: {reason}"
-            )));
-        }
+        SshSigResult::Valid { .. } => Ok(PreVerifiedVenue {
+            record_bytes,
+            normalized_key,
+            pub_key,
+        }),
+        SshSigResult::Invalid(reason) | SshSigResult::Unsupported(reason) => Err(
+            VenueError::Forbidden(format!("venue signature invalid: {reason}")),
+        ),
     }
+}
 
-    let record = decode_venue_record(&record_bytes, now_ms)?;
+/// Validates a pre-signature-verified venue payload against the curator's KeyLog v2, human custody
+/// rules (`meets_human_custody` + strict `Suite::is_hardware` when `require_hardware`), and sequence continuity.
+pub fn validate_verified_venue_bytes<F>(
+    stmt: &SignedVenueStatement,
+    pre: &PreVerifiedVenue,
+    previous: Option<&PreviousVenue>,
+    now_ms: i64,
+    require_hardware: bool,
+    verify_curator: F,
+) -> Result<VerifiedVenueStatement, VenueError>
+where
+    F: FnOnce(&str) -> Option<LogState>,
+{
+    let record_bytes = pre.record_bytes.as_slice();
+    let normalized_key = pre.normalized_key.as_str();
+    let pub_key = &pre.pub_key;
+    let record = decode_venue_record(record_bytes, now_ms)?;
     if venue_record_status(&record.body, now_ms) == VenueStatus::Expired {
         return Err(VenueError::BadRequest(
             "venue statement is already expired.".into(),
@@ -883,30 +904,35 @@ where
     let curator_log = verify_curator(&record.body.curator).ok_or_else(|| {
         VenueError::Forbidden("Curator identity key log is not registered on this node.".into())
     })?;
-    let stmt_id = statement_id(&record_bytes);
-    match signer_at(
+    let stmt_id = statement_id(record_bytes);
+    let entry_idx = match signer_at(
         &curator_log,
         &stmt.signer.keylog,
-        &normalized_key,
+        normalized_key,
         &stmt_id,
         None,
     ) {
-        SignerCheck::Valid(_) => {}
+        SignerCheck::Valid(idx) => idx,
         SignerCheck::Invalid(reason) | SignerCheck::CannotVerify(reason) => {
             return Err(VenueError::Forbidden(format!(
                 "Curator signer device rejected: {reason}"
             )));
         }
+    };
+
+    // Always enforce human custody against the referenced keylog entry's devices (matches TS assertHumanHardwareDevice).
+    let devices_at_head = &curator_log.entries[entry_idx].entry.devices;
+    if !meets_human_custody(devices_at_head, normalized_key) {
+        return Err(VenueError::Forbidden(
+            "Curator signer does not satisfy human custody policy for this identity.".into(),
+        ));
     }
 
-    if require_hardware {
-        let is_hw = suite_info(&pub_key.key_type)
-            .is_some_and(|s| matches!(s.custody, Custody::Hardware | Custody::Passkey));
-        if !is_hw {
-            return Err(VenueError::Forbidden(
-                "Venue statements require a hardware-backed human signing key.".into(),
-            ));
-        }
+    // Strict hardware-only check (`Custody::Hardware` ONLY — never `Custody::Passkey`).
+    if require_hardware && !suite_info(&pub_key.key_type).is_some_and(Suite::is_hardware) {
+        return Err(VenueError::Forbidden(
+            "Venue statements require a hardware-backed human signing key.".into(),
+        ));
     }
 
     if let Some(prev) = previous {
@@ -930,9 +956,12 @@ where
         ));
     }
 
-    let canonical_b64 = encode_base64(&record_bytes);
-    let approx_json =
-        canonical_b64.len() + normalized_key.len() + stmt.signer.keylog.len() + stmt.signer.signature.len() + 128;
+    let canonical_b64 = encode_base64(record_bytes);
+    let approx_json = canonical_b64.len()
+        + normalized_key.len()
+        + stmt.signer.keylog.len()
+        + stmt.signer.signature.len()
+        + 128;
     if approx_json > MAX_VENUE_STATEMENT_JSON_BYTES {
         return Err(VenueError::TooLarge("Venue statement is too large.".into()));
     }
@@ -943,12 +972,35 @@ where
         statement: SignedVenueStatement {
             record_bytes_base64: canonical_b64,
             signer: VenueSigner {
-                key: normalized_key,
+                key: normalized_key.to_owned(),
                 keylog: stmt.signer.keylog.clone(),
                 signature: stmt.signer.signature.clone(),
             },
         },
     })
+}
+
+/// Cryptographically verifies a curator's signed `xpscapes-venue@1` statement using
+/// STRICT VERIFY-BEFORE-PARSE (SSHSIG verified over raw bytes BEFORE decoding `csexp1`).
+pub fn verify_signed_venue_statement<F>(
+    stmt: &SignedVenueStatement,
+    previous: Option<&PreviousVenue>,
+    now_ms: i64,
+    require_hardware: bool,
+    verify_curator: F,
+) -> Result<VerifiedVenueStatement, VenueError>
+where
+    F: FnOnce(&str) -> Option<LogState>,
+{
+    let pre = verify_venue_signature_only(stmt)?;
+    validate_verified_venue_bytes(
+        stmt,
+        &pre,
+        previous,
+        now_ms,
+        require_hardware,
+        verify_curator,
+    )
 }
 
 #[cfg(test)]
@@ -1071,5 +1123,90 @@ mod tests {
         let err = verify_signed_venue_statement(&stmt, None, now_ms, false, |_| None).unwrap_err();
         assert_eq!(err.http_status(), 403);
         assert!(err.message().contains("venue signature invalid"));
+    }
+
+    #[test]
+    fn passkey_and_software_signers_rejected_by_hardware_and_custody_policy() {
+        use crate::keylog::VerifiedKeylogEntry;
+        use crate::keylog_form::KeylogEntry;
+        use crate::sshsig::{PublicKey, SK_ED25519, WEBAUTHN_SK_P256};
+
+        let now_ms = parse_iso_ms("2026-06-02T00:00:00Z", "now").unwrap();
+        let body = sample_body();
+        let bytes = encode_venue_body(&body).unwrap();
+        let passkey_line = "webauthn-sk-ecdsa-sha2-nistp256@openssh.com AAAAK3dlYmF1dGhuLXNrLWVjZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAAAIbmlzdHAyNTYAAABBBMN7+8UWMwhWcBl6P489tu0oqK4OIo4AkLdqDTbFzz884bw6zfNzTYZVr2aaLJ5//8Fnyw+hDWK6HA/OORVZu4MAAAAJbG9jYWxob3N0".to_owned();
+        let hw_line = "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAILASgAxPPax8/ZUcmlai2vQ7dvWk0X6eMQNXTT3K1asMAAAADHNzaDp4cHNjYXBlcw==".to_owned();
+        let _ = SK_ED25519;
+
+        // Identity with ONLY a passkey still cannot satisfy `require_hardware = true`!
+        let passkey_log = LogState {
+            person: body.curator.clone(),
+            head: body.curator.clone(),
+            entries: vec![VerifiedKeylogEntry {
+                id: body.curator.clone(),
+                entry: KeylogEntry {
+                    v: 2,
+                    kind: "inception".into(),
+                    seq: 0,
+                    previous: None,
+                    devices: vec![passkey_line.clone()],
+                    next: vec![],
+                    suites: vec![],
+                    reveals: None,
+                    retain: vec![],
+                    next_threshold: None,
+                    next_required_suites: None,
+                    guardians: None,
+                    guardian_signers: None,
+                    attestations: None,
+                    anchors: None,
+                },
+            }],
+            ever_had_guardians: false,
+            attested_devices: BTreeSet::new(),
+            unrecognized_attestations: BTreeSet::new(),
+        };
+        let stmt = SignedVenueStatement {
+            record_bytes_base64: encode_base64(&bytes),
+            signer: VenueSigner {
+                key: passkey_line.clone(),
+                keylog: body.curator.clone(),
+                signature: "dummy".into(),
+            },
+        };
+        let pre = PreVerifiedVenue {
+            record_bytes: bytes,
+            normalized_key: passkey_line,
+            pub_key: PublicKey {
+                key_type: WEBAUTHN_SK_P256.into(),
+                blob: vec![],
+            },
+        };
+        let err = validate_verified_venue_bytes(
+            &stmt,
+            &pre,
+            None,
+            now_ms,
+            true,
+            |_| Some(passkey_log.clone()),
+        )
+        .unwrap_err();
+        assert_eq!(err.http_status(), 403);
+        assert!(err.message().contains("hardware-backed"));
+
+        // Identity that has a hardware device MUST reject passkey even when `require_hardware = false` (`meets_human_custody`)!
+        let mut mixed_log = passkey_log;
+        mixed_log.entries[0].entry.devices.push(hw_line);
+        let err2 = validate_verified_venue_bytes(
+            &stmt,
+            &pre,
+            None,
+            now_ms,
+            false,
+            |_| Some(mixed_log),
+        )
+        .unwrap_err();
+        assert_eq!(err2.http_status(), 403);
+        assert!(err2.message().contains("human custody"));
     }
 }

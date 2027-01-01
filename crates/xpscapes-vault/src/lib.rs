@@ -46,7 +46,41 @@ pub fn resolve_xps_home(override_dir: Option<&Path>) -> Result<PathBuf, VaultErr
     Ok(PathBuf::from(home).join(".xpscapes"))
 }
 
-/// Safely joins relative segments inside `root`, rejecting `..`, absolute segments, and NUL bytes.
+/// Rejects any symlink at `path` or any existing component below `root`.
+fn reject_symlinks_under(root: &Path, target: &Path) -> Result<(), VaultError> {
+    if let Ok(meta) = fs::symlink_metadata(root) {
+        if meta.file_type().is_symlink() {
+            return Err(VaultError("Vault home directory must not be a symlink.".into()));
+        }
+    }
+    let rel = target
+        .strip_prefix(root)
+        .map_err(|_| VaultError("Path escapes local vault home.".into()))?;
+    let mut cur = root.to_path_buf();
+    for comp in rel.components() {
+        match comp {
+            Component::Normal(part) => {
+                cur.push(part);
+                if let Ok(meta) = fs::symlink_metadata(&cur) {
+                    if meta.file_type().is_symlink() {
+                        return Err(VaultError(format!(
+                            "Refusing symlink inside local vault: {}",
+                            cur.display()
+                        )));
+                    }
+                }
+            }
+            Component::CurDir => {}
+            Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
+                return Err(VaultError("Path escapes local vault home.".into()));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Safely joins relative segments inside `root`, rejecting `..`, absolute segments, NUL bytes,
+/// and any symlink component under `root`.
 pub fn safe_vault_join(root: &Path, segments: &[&str]) -> Result<PathBuf, VaultError> {
     let mut current = root.to_path_buf();
     for seg in segments {
@@ -67,13 +101,30 @@ pub fn safe_vault_join(root: &Path, segments: &[&str]) -> Result<PathBuf, VaultE
     if !current.starts_with(root) {
         return Err(VaultError("Path escapes local vault home.".into()));
     }
+    reject_symlinks_under(root, &current)?;
     Ok(current)
 }
 
-/// Ensures a private directory exists with strict `0700` permissions on Unix.
+/// Ensures a private directory exists with strict `0700` permissions on Unix and no symlink traversal.
 pub fn ensure_private_dir(dir: &Path) -> Result<(), VaultError> {
+    if let Ok(meta) = fs::symlink_metadata(dir) {
+        if meta.file_type().is_symlink() {
+            return Err(VaultError(format!(
+                "Refusing symlink directory: {}",
+                dir.display()
+            )));
+        }
+    }
     fs::create_dir_all(dir)
         .map_err(|e| VaultError(format!("Cannot create directory {}: {e}", dir.display())))?;
+    let meta = fs::symlink_metadata(dir)
+        .map_err(|e| VaultError(format!("Cannot stat directory {}: {e}", dir.display())))?;
+    if meta.file_type().is_symlink() || !meta.is_dir() {
+        return Err(VaultError(format!(
+            "Target is not a real directory: {}",
+            dir.display()
+        )));
+    }
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -85,6 +136,14 @@ pub fn ensure_private_dir(dir: &Path) -> Result<(), VaultError> {
 
 /// Atomically writes bytes with strict `0600` permissions on Unix inside `0700` parent directories.
 pub fn write_private_atomic(path: &Path, bytes: &[u8]) -> Result<(), VaultError> {
+    if let Ok(meta) = fs::symlink_metadata(path) {
+        if meta.file_type().is_symlink() {
+            return Err(VaultError(format!(
+                "Refusing to overwrite symlink: {}",
+                path.display()
+            )));
+        }
+    }
     if let Some(parent) = path.parent() {
         ensure_private_dir(parent)?;
     }
@@ -537,22 +596,28 @@ fn load_contacts(path: &Path) -> Result<Vec<ContactRecord>, VaultError> {
     };
     let mut out = Vec::with_capacity(items.len());
     for it in items {
+        let person = it
+            .get("person")
+            .and_then(JsonValue::as_str)
+            .ok_or_else(|| VaultError("Contact missing person.".into()))?
+            .to_owned();
+        let head = it
+            .get("head")
+            .and_then(JsonValue::as_str)
+            .ok_or_else(|| VaultError("Contact missing head.".into()))?
+            .to_owned();
+        let label = it
+            .get("label")
+            .and_then(JsonValue::as_str)
+            .ok_or_else(|| VaultError("Contact missing label.".into()))?
+            .to_owned();
+        if !is_valid_keylog_id(&person) || !is_valid_keylog_id(&head) || label.trim().is_empty() {
+            return Err(VaultError("contacts.json contains an invalid contact record.".into()));
+        }
         out.push(ContactRecord {
-            person: it
-                .get("person")
-                .and_then(JsonValue::as_str)
-                .ok_or_else(|| VaultError("Contact missing person.".into()))?
-                .to_owned(),
-            label: it
-                .get("label")
-                .and_then(JsonValue::as_str)
-                .ok_or_else(|| VaultError("Contact missing label.".into()))?
-                .to_owned(),
-            head: it
-                .get("head")
-                .and_then(JsonValue::as_str)
-                .ok_or_else(|| VaultError("Contact missing head.".into()))?
-                .to_owned(),
+            person,
+            label,
+            head,
             added_at: it
                 .get("added_at")
                 .and_then(JsonValue::as_str)
@@ -575,17 +640,22 @@ fn load_venues(path: &Path) -> Result<Vec<VenueSubscription>, VaultError> {
     };
     let mut out = Vec::with_capacity(items.len());
     for it in items {
+        let venue_id = it
+            .get("venue_id")
+            .and_then(JsonValue::as_str)
+            .ok_or_else(|| VaultError("Venue subscription missing venue_id.".into()))?
+            .to_owned();
+        let curator = it
+            .get("curator")
+            .and_then(JsonValue::as_str)
+            .ok_or_else(|| VaultError("Venue subscription missing curator.".into()))?
+            .to_owned();
+        if !is_venue_id(&venue_id) || !is_valid_keylog_id(&curator) {
+            return Err(VaultError("venues.json contains an invalid venue subscription.".into()));
+        }
         out.push(VenueSubscription {
-            venue_id: it
-                .get("venue_id")
-                .and_then(JsonValue::as_str)
-                .ok_or_else(|| VaultError("Venue subscription missing venue_id.".into()))?
-                .to_owned(),
-            curator: it
-                .get("curator")
-                .and_then(JsonValue::as_str)
-                .ok_or_else(|| VaultError("Venue subscription missing curator.".into()))?
-                .to_owned(),
+            venue_id,
+            curator,
             title: it
                 .get("title")
                 .and_then(JsonValue::as_str)
@@ -622,31 +692,47 @@ fn load_scapes(path: &Path) -> Result<Vec<ScapeIndexRecord>, VaultError> {
             .get("visibility")
             .and_then(JsonValue::as_str)
             .ok_or_else(|| VaultError("Scape record missing visibility.".into()))?;
+        let visibility = Visibility::parse(vis_str)?;
+        let id = it
+            .get("id")
+            .and_then(JsonValue::as_str)
+            .ok_or_else(|| VaultError("Scape record missing id.".into()))?
+            .to_owned();
+        let title = it
+            .get("title")
+            .and_then(JsonValue::as_str)
+            .ok_or_else(|| VaultError("Scape record missing title.".into()))?
+            .to_owned();
+        let manifest_id = it
+            .get("manifest_id")
+            .and_then(JsonValue::as_str)
+            .ok_or_else(|| VaultError("Scape record missing manifest_id.".into()))?
+            .to_owned();
+        let ciphertext_id = it
+            .get("ciphertext_id")
+            .and_then(JsonValue::as_str)
+            .map(str::to_owned);
+        let envelope_id = it
+            .get("envelope_id")
+            .and_then(JsonValue::as_str)
+            .map(str::to_owned);
+        if id.trim().is_empty()
+            || title.trim().is_empty()
+            || !is_valid_sha256_id(&manifest_id)
+            || ciphertext_id.as_deref().is_some_and(|c| !is_cipher_id(c))
+            || envelope_id.as_deref().is_some_and(|e| !is_envelope_id(e))
+            || (matches!(visibility, Visibility::Private | Visibility::Shared)
+                && (ciphertext_id.is_none() || envelope_id.is_none()))
+        {
+            return Err(VaultError("scapes-index.json contains an invalid record.".into()));
+        }
         out.push(ScapeIndexRecord {
-            id: it
-                .get("id")
-                .and_then(JsonValue::as_str)
-                .ok_or_else(|| VaultError("Scape record missing id.".into()))?
-                .to_owned(),
-            title: it
-                .get("title")
-                .and_then(JsonValue::as_str)
-                .ok_or_else(|| VaultError("Scape record missing title.".into()))?
-                .to_owned(),
-            visibility: Visibility::parse(vis_str)?,
-            manifest_id: it
-                .get("manifest_id")
-                .and_then(JsonValue::as_str)
-                .ok_or_else(|| VaultError("Scape record missing manifest_id.".into()))?
-                .to_owned(),
-            ciphertext_id: it
-                .get("ciphertext_id")
-                .and_then(JsonValue::as_str)
-                .map(str::to_owned),
-            envelope_id: it
-                .get("envelope_id")
-                .and_then(JsonValue::as_str)
-                .map(str::to_owned),
+            id,
+            title,
+            visibility,
+            manifest_id,
+            ciphertext_id,
+            envelope_id,
             updated_at: it
                 .get("updated_at")
                 .and_then(JsonValue::as_str)
@@ -663,9 +749,15 @@ fn escape_json(s: &str) -> String {
         match ch {
             '"' => out.push_str("\\\""),
             '\\' => out.push_str("\\\\"),
+            '\u{08}' => out.push_str("\\b"),
+            '\u{0C}' => out.push_str("\\f"),
             '\n' => out.push_str("\\n"),
             '\r' => out.push_str("\\r"),
             '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => {
+                use std::fmt::Write;
+                let _ = write!(out, "\\u{:04x}", c as u32);
+            }
             c => out.push(c),
         }
     }
@@ -762,6 +854,17 @@ mod tests {
         .unwrap();
         let err = load_and_verify_identity(&dir).unwrap_err();
         assert!(err.0.contains("failed verification"));
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            let sym = dir.join("vault_link");
+            symlink("/tmp", &sym).unwrap();
+            assert!(safe_vault_join(&dir, &["vault_link", "foo"]).is_err());
+        }
+
+        // Control chars must be RFC 8259 escaped
+        assert_eq!(escape_json("a\u{0001}b\u{001f}c"), "a\\u0001b\\u001fc");
 
         let _ = fs::remove_dir_all(&dir);
     }

@@ -496,6 +496,16 @@ fn eval_if(
     }
 }
 
+fn restore_bindings(ctx: &mut EvalContext, saved: Vec<(String, Option<EvalValue>)>) {
+    for (name, prev) in saved.into_iter().rev() {
+        if let Some(val) = prev {
+            ctx.vars.insert(name, val);
+        } else {
+            ctx.vars.remove(&name);
+        }
+    }
+}
+
 fn eval_let(
     rest: &[PalExpr],
     ctx: &mut EvalContext,
@@ -513,58 +523,54 @@ fn eval_let(
     };
 
     let mut saved: Vec<(String, Option<EvalValue>)> = Vec::new();
-    let mut bind_pair = |name: &str, expr: &PalExpr, ctx: &mut EvalContext| -> Result<(), EvalError> {
-        let val = eval_value(expr, ctx, depth)?;
-        let prev = ctx.vars.insert(name.to_owned(), val);
-        saved.push((name.to_owned(), prev));
-        Ok(())
-    };
-
-    // Supports both `(let ((x 1) (y 2)) body)` and `(let (x 1 y 2) body)`.
-    if bindings.iter().all(|b| matches!(b, PalExpr::List(_))) && !bindings.is_empty() {
-        for pair in bindings {
-            let PalExpr::List(items) = pair else {
-                unreachable!()
-            };
-            if items.len() != 2 {
+    let bind_result: Result<(), EvalError> = (|| {
+        // Supports both `(let ((x 1) (y 2)) body)` and `(let (x 1 y 2) body)`.
+        if bindings.iter().all(|b| matches!(b, PalExpr::List(_))) && !bindings.is_empty() {
+            for pair in bindings {
+                let PalExpr::List(items) = pair else {
+                    unreachable!()
+                };
+                if items.len() != 2 {
+                    return Err(EvalError::InvalidForm(
+                        "Each let binding must be (name value).".into(),
+                    ));
+                }
+                let PalExpr::Symbol(name) = &items[0] else {
+                    return Err(EvalError::InvalidForm(
+                        "let binding name must be a symbol.".into(),
+                    ));
+                };
+                let val = eval_value(&items[1], ctx, depth)?;
+                let prev = ctx.vars.insert(name.clone(), val);
+                saved.push((name.clone(), prev));
+            }
+        } else {
+            if bindings.len() % 2 != 0 {
                 return Err(EvalError::InvalidForm(
-                    "Each let binding must be (name value).".into(),
+                    "Flat let bindings must have an even number of items.".into(),
                 ));
             }
-            let PalExpr::Symbol(name) = &items[0] else {
-                return Err(EvalError::InvalidForm(
-                    "let binding name must be a symbol.".into(),
-                ));
-            };
-            bind_pair(name, &items[1], ctx)?;
+            let mut i = 0;
+            while i < bindings.len() {
+                let PalExpr::Symbol(name) = &bindings[i] else {
+                    return Err(EvalError::InvalidForm(
+                        "let binding name must be a symbol.".into(),
+                    ));
+                };
+                let val = eval_value(&bindings[i + 1], ctx, depth)?;
+                let prev = ctx.vars.insert(name.clone(), val);
+                saved.push((name.clone(), prev));
+                i += 2;
+            }
         }
-    } else {
-        if bindings.len() % 2 != 0 {
-            return Err(EvalError::InvalidForm(
-                "Flat let bindings must have an even number of items.".into(),
-            ));
-        }
-        let mut i = 0;
-        while i < bindings.len() {
-            let PalExpr::Symbol(name) = &bindings[i] else {
-                return Err(EvalError::InvalidForm(
-                    "let binding name must be a symbol.".into(),
-                ));
-            };
-            bind_pair(name, &bindings[i + 1], ctx)?;
-            i += 2;
-        }
-    }
+        Ok(())
+    })();
 
-    let result = eval_value(&rest[1], ctx, depth);
-    // Restore shadowed bindings in reverse order.
-    for (name, prev) in saved.into_iter().rev() {
-        if let Some(val) = prev {
-            ctx.vars.insert(name, val);
-        } else {
-            ctx.vars.remove(&name);
-        }
-    }
+    let result = match bind_result {
+        Ok(()) => eval_value(&rest[1], ctx, depth),
+        Err(e) => Err(e),
+    };
+    restore_bindings(ctx, saved);
     result
 }
 
@@ -646,8 +652,9 @@ fn eval_sig_smooth(
     };
     let prev = ctx.smooth_state.get(&key).copied().unwrap_or(target);
     let next = prev + alpha * (target - prev);
+    let out = check_finite(next)?;
     ctx.smooth_state.insert(key, next);
-    check_finite(next)
+    Ok(out)
 }
 
 /// `(sig/env :attack 0.05 :decay 0.2 :sustain 0.5 :release 0.4 :gate 1 :t 0.1)`
@@ -703,20 +710,20 @@ fn eval_user_word(
 ) -> Result<EvalValue, EvalError> {
     let args = split_arguments(rest).map_err(|e| EvalError::InvalidForm(e.message))?;
     let mut saved: Vec<(String, Option<EvalValue>)> = Vec::new();
-    for (param, default_expr) in &word.defaults {
-        let expr = args.named.get(param).copied().unwrap_or(default_expr);
-        let val = eval_value(expr, ctx, depth)?;
-        let prev = ctx.vars.insert(param.clone(), val);
-        saved.push((param.clone(), prev));
-    }
-    let result = eval_value(&word.body, ctx, depth);
-    for (name, prev) in saved.into_iter().rev() {
-        if let Some(val) = prev {
-            ctx.vars.insert(name, val);
-        } else {
-            ctx.vars.remove(&name);
+    let bind_result: Result<(), EvalError> = (|| {
+        for (param, default_expr) in &word.defaults {
+            let expr = args.named.get(param).copied().unwrap_or(default_expr);
+            let val = eval_value(expr, ctx, depth)?;
+            let prev = ctx.vars.insert(param.clone(), val);
+            saved.push((param.clone(), prev));
         }
-    }
+        Ok(())
+    })();
+    let result = match bind_result {
+        Ok(()) => eval_value(&word.body, ctx, depth),
+        Err(e) => Err(e),
+    };
+    restore_bindings(ctx, saved);
     result
 }
 

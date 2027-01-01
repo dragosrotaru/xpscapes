@@ -1,7 +1,13 @@
 //! Pillar 5 — Real embeddable & standalone pure-Rust `xpscapes-node@1` HTTP/1.1 server.
 //!
-//! Built directly on `std::net::TcpListener` with zero external dependencies, strict request size
-//! caps, read/write header timeouts, safe path canonicalization, and graceful shutdown.
+//! Built directly on `std::net::TcpListener` with zero external dependencies:
+//! - Bounded connection concurrency (`max_connections`, fail-closed with 503 — never panics)
+//! - Bounded header line reads (`.take()`), absolute Slowloris deadline, incremental body reads
+//! - Rejects duplicate `Content-Length` (400) and `Transfer-Encoding` (501)
+//! - KeyLog v2 rollback & fork protection (`compare_logs` -> 409) + `require_hardware` enforcement
+//! - Signed `X-XP-Auth` (`xpscapes-vault-put@1`) enforcement, strict `cipher1:`/`env1:` CAS layout
+//!   (`vault/<prefix>/<hex>.bin`), and atomic `0600` writes outside the state lock
+//! - Verify-before-parse venue verification outside the write lock + atomic disk persistence
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -9,26 +15,46 @@ use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::{Component, Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, RwLock};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use xpscapes_protocol::codec::{decode_base64, parse_json, JsonValue};
+use xpscapes_protocol::codec::{decode_base64, encode_base64, parse_json, JsonValue};
+use xpscapes_protocol::csexp1::{
+    decode_canonical, encode_canonical, read_canonical_record, CanonicalValue,
+};
 use xpscapes_protocol::keylog::{verify_log, LogState, SignedKeylogEntry};
-use xpscapes_protocol::sha256::{is_valid_sha256_id, sha256, to_hex};
+use xpscapes_protocol::release_policy::{compare_logs, signer_at, LogRelation, SignerCheck};
+use xpscapes_protocol::sha256::{is_valid_keylog_id, sha256, statement_id, to_hex};
+use xpscapes_protocol::sshsig::{
+    key_line, read_public_key, verify_signature, SshSigPolicy, SshSigResult, XPSCAPES_APPLICATION,
+};
+use xpscapes_protocol::suites::{has_hardware, meets_human_custody, suite_info, Suite};
 use xpscapes_protocol::vault_envelope::{is_cipher_id, is_envelope_id};
 use xpscapes_protocol::venue::{
-    is_venue_id, verify_signed_venue_statement, PreviousVenue, SignedVenueStatement, VenueSigner,
-    VerifiedVenueStatement,
+    decode_venue_record, is_venue_id, parse_iso_ms, validate_verified_venue_bytes,
+    venue_record_status, verify_venue_signature_only, PreviousVenue, SignedVenueStatement,
+    VenueSigner, VenueStatus, VerifiedVenueStatement,
 };
 
 pub const NODE_PROTOCOL: &str = "xpscapes-node@1";
 pub const NODE_ENGINE: &str = "xpscapes-node-rs";
+pub const VAULT_PUT_NAMESPACE: &str = "xpscapes-vault-put@1";
 pub const DEFAULT_MAX_BODY_BYTES: usize = 2 * 1024 * 1024;
 pub const DEFAULT_MAX_VAULT_BYTES: usize = 16 * 1024 * 1024;
 pub const DEFAULT_HEADER_TIMEOUT_MS: u64 = 5_000;
+pub const DEFAULT_BODY_TIMEOUT_MS: u64 = 30_000;
+pub const DEFAULT_MAX_CONNECTIONS: usize = 128;
+pub const DEFAULT_MAX_CLOCK_SKEW_MS: i64 = 15 * 60 * 1000;
 const MAX_HEADER_BYTES: usize = 16 * 1024;
+const MAX_REQUEST_LINE_BYTES: usize = 4096;
+const MAX_VAULT_AUTH_HEADER_BYTES: usize = 128 * 1024;
+const MAX_VAULT_PUT_RECORD_BYTES: usize = 64 * 1024;
+const MAX_VAULT_BATCH_IDS: usize = 128;
+const MAX_VAULT_LEASE_MS: i64 = 60 * 60 * 1000;
+
+static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug, Clone)]
 pub struct NodeConfig {
@@ -38,7 +64,12 @@ pub struct NodeConfig {
     pub max_body_bytes: usize,
     pub max_vault_bytes: usize,
     pub header_timeout_ms: u64,
+    pub body_timeout_ms: u64,
+    pub max_connections: usize,
+    pub max_clock_skew_ms: i64,
     pub require_hardware: bool,
+    /// Must remain `false` in production; only tests or explicit local-only harnesses may opt in.
+    pub allow_unauthenticated_local_vault: bool,
 }
 
 impl NodeConfig {
@@ -50,7 +81,11 @@ impl NodeConfig {
             max_body_bytes: DEFAULT_MAX_BODY_BYTES,
             max_vault_bytes: DEFAULT_MAX_VAULT_BYTES,
             header_timeout_ms: DEFAULT_HEADER_TIMEOUT_MS,
+            body_timeout_ms: DEFAULT_BODY_TIMEOUT_MS,
+            max_connections: DEFAULT_MAX_CONNECTIONS,
+            max_clock_skew_ms: DEFAULT_MAX_CLOCK_SKEW_MS,
             require_hardware: true,
+            allow_unauthenticated_local_vault: false,
         }
     }
 }
@@ -91,6 +126,17 @@ struct NodeState {
     vault_count: usize,
 }
 
+/// RAII guard decrementing active connection counter on drop.
+struct ConnectionGuard {
+    counter: Arc<AtomicUsize>,
+}
+
+impl Drop for ConnectionGuard {
+    fn drop(&mut self) {
+        self.counter.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
 /// Running embeddable or standalone `xpscapes-node@1` server handle.
 pub struct NodeServer {
     addr: SocketAddr,
@@ -109,10 +155,15 @@ impl NodeServer {
                 config.data_dir.display()
             ))
         })?;
-        fs::create_dir_all(safe_data_join(&config.data_dir, &["vault"])?)
-            .map_err(|e| NodeError(format!("Cannot create vault dir: {e}")))?;
-        fs::create_dir_all(safe_data_join(&config.data_dir, &["venues"])?)
-            .map_err(|e| NodeError(format!("Cannot create venues dir: {e}")))?;
+        for sub in [
+            &["vault", "cipher1"][..],
+            &["vault", "env1"][..],
+            &["venues"][..],
+            &["identities"][..],
+        ] {
+            fs::create_dir_all(safe_data_join(&config.data_dir, sub)?)
+                .map_err(|e| NodeError(format!("Cannot create data subdirectory: {e}")))?;
+        }
 
         let bind_addr = format!("{}:{}", config.host, config.port);
         let listener = TcpListener::bind(&bind_addr)
@@ -130,7 +181,6 @@ impl NodeServer {
         };
         let url = format!("http://{host_display}:{}", addr.port());
 
-        // Deterministic node key derived from persisted seed or data_dir path.
         let seed_path = safe_data_join(&config.data_dir, &["node-key.hex"])?;
         let node_key = if seed_path.exists() {
             fs::read_to_string(&seed_path)
@@ -138,19 +188,24 @@ impl NodeServer {
                 .unwrap_or_else(|_| derive_node_key(&url, &config.data_dir))
         } else {
             let nk = derive_node_key(&url, &config.data_dir);
-            let _ = fs::write(&seed_path, format!("{nk}\n"));
+            let _ = write_atomic_0600(&seed_path, format!("{nk}\n").as_bytes());
             nk
         };
 
-        let existing_vault_count = count_files(&safe_data_join(&config.data_dir, &["vault"])?);
+        let identities = load_persisted_identities(&config.data_dir)?;
+        let venues = load_persisted_venues(&config.data_dir, &identities, config.require_hardware);
+        let existing_vault_count =
+            count_files(&safe_data_join(&config.data_dir, &["vault", "cipher1"])?)
+                + count_files(&safe_data_join(&config.data_dir, &["vault", "env1"])?);
 
+        let max_conns = config.max_connections.max(1);
         let state = Arc::new(RwLock::new(NodeState {
             config,
             origin: url.clone(),
             node_key,
             started_at: Instant::now(),
-            identities: BTreeMap::new(),
-            venues: BTreeMap::new(),
+            identities,
+            venues,
             repos: BTreeMap::new(),
             vault_count: existing_vault_count,
         }));
@@ -158,28 +213,57 @@ impl NodeServer {
         let shutdown = Arc::new(AtomicBool::new(false));
         let shutdown_bg = Arc::clone(&shutdown);
         let state_bg = Arc::clone(&state);
+        let active_conns = Arc::new(AtomicUsize::new(0));
 
-        let accept_handle = thread::spawn(move || {
-            while !shutdown_bg.load(Ordering::Acquire) {
-                match listener.accept() {
-                    Ok((stream, _peer)) => {
-                        let st = Arc::clone(&state_bg);
-                        thread::spawn(move || {
-                            let _ = handle_connection(stream, st);
-                        });
-                    }
-                    Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                        thread::sleep(Duration::from_millis(10));
-                    }
-                    Err(_) => {
-                        if shutdown_bg.load(Ordering::Acquire) {
-                            break;
+        let accept_handle = thread::Builder::new()
+            .name("xps-node-accept".into())
+            .spawn(move || {
+                while !shutdown_bg.load(Ordering::Acquire) {
+                    match listener.accept() {
+                        Ok((mut stream, _peer)) => {
+                            let prev = active_conns.fetch_add(1, Ordering::AcqRel);
+                            if prev >= max_conns {
+                                active_conns.fetch_sub(1, Ordering::AcqRel);
+                                let _ = stream.set_nonblocking(false);
+                                let _ = stream.set_write_timeout(Some(Duration::from_millis(500)));
+                                let _ = write_http_response(
+                                    &mut stream,
+                                    &HttpResponse::error(
+                                        503,
+                                        "Server busy: connection limit reached.",
+                                    ),
+                                );
+                                continue;
+                            }
+                            let guard = ConnectionGuard {
+                                counter: Arc::clone(&active_conns),
+                            };
+                            let st = Arc::clone(&state_bg);
+                            let spawn_res = thread::Builder::new()
+                                .name("xps-node-conn".into())
+                                .spawn(move || {
+                                    let _guard = guard;
+                                    let _ = handle_connection(stream, st);
+                                });
+                            if spawn_res.is_err() {
+                                // `guard` was moved into closure only on Ok; if spawn fails before running,
+                                // Rust drops the closure (and thus `guard`), decrementing `active_conns`.
+                                continue;
+                            }
                         }
-                        thread::sleep(Duration::from_millis(20));
+                        Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                            thread::sleep(Duration::from_millis(10));
+                        }
+                        Err(_) => {
+                            if shutdown_bg.load(Ordering::Acquire) {
+                                break;
+                            }
+                            thread::sleep(Duration::from_millis(20));
+                        }
                     }
                 }
-            }
-        });
+            })
+            .map_err(|e| NodeError(format!("Cannot spawn accept thread: {e}")))?;
 
         Ok(Self {
             addr,
@@ -211,7 +295,6 @@ impl NodeServer {
 
     fn stop_inner(&mut self) {
         self.shutdown.store(true, Ordering::Release);
-        // Nudge listener if needed
         let _ = TcpStream::connect(self.addr);
         if let Some(handle) = self.accept_handle.take() {
             let _ = handle.join();
@@ -248,7 +331,16 @@ pub fn safe_data_join(root: &Path, segments: &[&str]) -> Result<PathBuf, NodeErr
         }
         for comp in Path::new(seg).components() {
             match comp {
-                Component::Normal(p) => out.push(p),
+                Component::Normal(p) => {
+                    out.push(p);
+                    if let Ok(meta) = fs::symlink_metadata(&out) {
+                        if meta.file_type().is_symlink() {
+                            return Err(NodeError(
+                                "Refusing symlink inside node data directory.".into(),
+                            ));
+                        }
+                    }
+                }
                 Component::CurDir => {}
                 Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
                     return Err(NodeError("Path escapes node data directory.".into()));
@@ -262,17 +354,62 @@ pub fn safe_data_join(root: &Path, segments: &[&str]) -> Result<PathBuf, NodeErr
     Ok(out)
 }
 
-fn parse_vault_digest(id: &str) -> Result<(&str, &str), (u16, String)> {
+/// Atomically writes bytes via unique temp file (`0600` on Unix) + `sync_all` + `fs::rename`.
+fn write_atomic_0600(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("Cannot create parent dir: {e}"))?;
+    }
+    let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let pid = std::process::id();
+    let fname = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or_else(|| "Invalid file path.".to_owned())?;
+    let tmp = path.with_file_name(format!(".{fname}.tmp.{pid}.{seq}"));
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        let mut f = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&tmp)
+            .map_err(|e| format!("Cannot create temp file: {e}"))?;
+        if let Err(e) = f.write_all(bytes).and_then(|_| f.sync_all()) {
+            let _ = fs::remove_file(&tmp);
+            return Err(format!("Cannot write temp file: {e}"));
+        }
+        if let Err(e) = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600)) {
+            let _ = fs::remove_file(&tmp);
+            return Err(format!("Cannot chmod temp file: {e}"));
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        if let Err(e) = fs::write(&tmp, bytes) {
+            let _ = fs::remove_file(&tmp);
+            return Err(format!("Cannot write temp file: {e}"));
+        }
+    }
+
+    if let Err(e) = fs::rename(&tmp, path) {
+        let _ = fs::remove_file(&tmp);
+        return Err(format!("Cannot rename temp file: {e}"));
+    }
+    Ok(())
+}
+
+/// Strict `apps/node` parity: ONLY `cipher1:<64 hex>` or `env1:<64 hex>` (`sha256:` is rejected).
+fn parse_vault_digest(id: &str) -> Result<(&'static str, &str), (u16, String)> {
     if is_cipher_id(id) {
         Ok(("cipher1", &id["cipher1:".len()..]))
     } else if is_envelope_id(id) {
         Ok(("env1", &id["env1:".len()..]))
-    } else if is_valid_sha256_id(id) {
-        Ok(("sha256", &id["sha256:".len()..]))
     } else {
         Err((
             400,
-            "Vault digest must be cipher1:<64 hex>, env1:<64 hex>, or sha256:<64 hex>.".into(),
+            "Vault object ID must be formatted as cipher1:<64 hex> or env1:<64 hex>.".into(),
         ))
     }
 }
@@ -311,6 +448,7 @@ struct HttpRequest {
     method: String,
     path: String,
     query: String,
+    headers: BTreeMap<String, String>,
     body: Vec<u8>,
 }
 
@@ -358,29 +496,38 @@ fn status_reason(code: u16) -> &'static str {
         403 => "Forbidden",
         404 => "Not Found",
         405 => "Method Not Allowed",
+        408 => "Request Timeout",
         409 => "Conflict",
         413 => "Payload Too Large",
+        501 => "Not Implemented",
+        503 => "Service Unavailable",
         _ => "Internal Server Error",
     }
 }
 
 fn handle_connection(stream: TcpStream, state: Arc<RwLock<NodeState>>) -> std::io::Result<()> {
-    let (timeout, max_body, max_vault) = {
-        let st = state.read().unwrap();
-        (
+    let (hdr_timeout, body_timeout, max_body, max_vault) = match state.read() {
+        Ok(st) => (
             Duration::from_millis(st.config.header_timeout_ms),
+            Duration::from_millis(st.config.body_timeout_ms),
             st.config.max_body_bytes,
             st.config.max_vault_bytes,
-        )
+        ),
+        Err(_) => {
+            let mut s = stream;
+            let _ = s.set_nonblocking(false);
+            return write_http_response(&mut s, &HttpResponse::error(500, "Internal server error."));
+        }
     };
     stream.set_nonblocking(false)?;
-    stream.set_read_timeout(Some(timeout))?;
-    stream.set_write_timeout(Some(timeout))?;
+    stream.set_read_timeout(Some(hdr_timeout))?;
+    stream.set_write_timeout(Some(hdr_timeout))?;
 
     let mut writer = stream.try_clone()?;
     let mut reader = BufReader::new(stream);
 
-    let resp = match read_http_request(&mut reader, max_body, max_vault) {
+    let resp = match read_http_request(&mut reader, hdr_timeout, body_timeout, max_body, max_vault)
+    {
         Ok(Some(req)) => route_request(&req, &state),
         Ok(None) => return Ok(()),
         Err((status, msg)) => HttpResponse::error(status, &msg),
@@ -389,22 +536,59 @@ fn handle_connection(stream: TcpStream, state: Arc<RwLock<NodeState>>) -> std::i
     write_http_response(&mut writer, &resp)
 }
 
-fn read_http_request(
+/// Bounded line read using `.take(cap + 1)` — prevents OOM if client omits `\n`.
+fn read_line_bounded(
     reader: &mut BufReader<TcpStream>,
-    max_body: usize,
-    max_vault: usize,
-) -> Result<Option<HttpRequest>, (u16, String)> {
-    let mut request_line = String::new();
-    let n = reader
-        .read_line(&mut request_line)
-        .map_err(|_| (400, "Failed to read HTTP request line.".into()))?;
+    cap: usize,
+    deadline: Instant,
+) -> Result<Option<String>, (u16, String)> {
+    let now = Instant::now();
+    if now >= deadline {
+        return Err((408, "Request header timeout.".into()));
+    }
+    let _ = reader
+        .get_ref()
+        .set_read_timeout(Some(deadline.saturating_duration_since(now)));
+
+    let mut buf = Vec::new();
+    let mut limited = reader.by_ref().take((cap + 1) as u64);
+    let n = limited.read_until(b'\n', &mut buf).map_err(|e| {
+        if matches!(
+            e.kind(),
+            std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+        ) {
+            (408, "Request header timeout.".into())
+        } else {
+            (400, "Failed to read HTTP header line.".into())
+        }
+    })?;
     if n == 0 {
         return Ok(None);
     }
-    if request_line.len() > 4096 {
-        return Err((413, "Request line too long.".into()));
+    if n > cap || (n == cap && !buf.ends_with(b"\n")) {
+        return Err((413, "HTTP headers exceed limit.".into()));
     }
-    let parts: Vec<&str> = request_line.trim_end_matches(['\r', '\n']).split(' ').collect();
+    let line = String::from_utf8(buf).map_err(|_| (400, "Invalid UTF-8 in HTTP headers.".into()))?;
+    Ok(Some(line))
+}
+
+fn read_http_request(
+    reader: &mut BufReader<TcpStream>,
+    hdr_timeout: Duration,
+    body_timeout: Duration,
+    max_body: usize,
+    max_vault: usize,
+) -> Result<Option<HttpRequest>, (u16, String)> {
+    let hdr_deadline = Instant::now() + hdr_timeout;
+    let Some(request_line) =
+        read_line_bounded(reader, MAX_REQUEST_LINE_BYTES, hdr_deadline)?
+    else {
+        return Ok(None);
+    };
+    let parts: Vec<&str> = request_line
+        .trim_end_matches(['\r', '\n'])
+        .split(' ')
+        .collect();
     if parts.len() != 3 || !parts[2].starts_with("HTTP/1.") {
         return Err((400, "Malformed HTTP/1.1 request line.".into()));
     }
@@ -416,53 +600,97 @@ fn read_http_request(
     };
 
     let mut total_hdr = request_line.len();
-    let mut content_length: usize = 0;
+    let mut content_length: Option<usize> = None;
+    let mut headers = BTreeMap::new();
+
+    // Allow larger header budget specifically for `X-XP-Auth` on vault PUTs while still strictly bounded.
+    let hdr_budget = if method == "PUT" && path.starts_with("/api/v1/vault/") {
+        MAX_HEADER_BYTES + MAX_VAULT_AUTH_HEADER_BYTES
+    } else {
+        MAX_HEADER_BYTES
+    };
+
     loop {
-        let mut line = String::new();
-        let read = reader
-            .read_line(&mut line)
-            .map_err(|_| (400, "Failed to read HTTP headers.".into()))?;
-        if read == 0 {
-            return Err((400, "Unexpected EOF while reading headers.".into()));
-        }
-        total_hdr += read;
-        if total_hdr > MAX_HEADER_BYTES {
+        let remaining = hdr_budget.saturating_sub(total_hdr);
+        if remaining == 0 {
             return Err((413, "HTTP headers exceed limit.".into()));
         }
+        let Some(line) = read_line_bounded(reader, remaining, hdr_deadline)? else {
+            return Err((400, "Unexpected EOF while reading headers.".into()));
+        };
+        total_hdr += line.len();
         let trimmed = line.trim_end_matches(['\r', '\n']);
         if trimmed.is_empty() {
             break;
         }
-        if let Some((k, v)) = trimmed.split_once(':') {
-            if k.eq_ignore_ascii_case("content-length") {
-                content_length = v
-                    .trim()
-                    .parse::<usize>()
-                    .map_err(|_| (400, "Invalid Content-Length header.".into()))?;
-            }
+        let Some((k, v)) = trimmed.split_once(':') else {
+            return Err((400, "Malformed HTTP header.".into()));
+        };
+        let key_lower = k.trim().to_ascii_lowercase();
+        let val_trim = v.trim();
+        if key_lower == "transfer-encoding" {
+            return Err((501, "Transfer-Encoding is not supported.".into()));
         }
+        if key_lower == "content-length" {
+            if content_length.is_some() {
+                return Err((400, "Duplicate Content-Length header.".into()));
+            }
+            let parsed = val_trim
+                .parse::<usize>()
+                .map_err(|_| (400, "Invalid Content-Length header.".into()))?;
+            content_length = Some(parsed);
+        }
+        headers.insert(key_lower, val_trim.to_owned());
     }
 
+    let declared_len = content_length.unwrap_or(0);
     let limit = if method == "PUT" && path.starts_with("/api/v1/vault/") {
         max_vault
     } else {
         max_body
     };
-    if content_length > limit {
+    if declared_len > limit {
         return Err((413, format!("Request body exceeds {limit} bytes.")));
     }
 
-    let mut body = vec![0u8; content_length];
-    if content_length > 0 {
-        reader
-            .read_exact(&mut body)
-            .map_err(|_| (400, "Incomplete HTTP request body.".into()))?;
+    // Incremental body read with small initial allocation + absolute body deadline.
+    let mut body = Vec::with_capacity(declared_len.min(8192));
+    if declared_len > 0 {
+        let body_deadline = Instant::now() + body_timeout;
+        let mut remaining = declared_len;
+        let mut chunk = [0u8; 8192];
+        while remaining > 0 {
+            let now = Instant::now();
+            if now >= body_deadline {
+                return Err((408, "Request body timeout.".into()));
+            }
+            let _ = reader
+                .get_ref()
+                .set_read_timeout(Some(body_deadline.saturating_duration_since(now)));
+            let to_read = remaining.min(chunk.len());
+            let n = reader.read(&mut chunk[..to_read]).map_err(|e| {
+                if matches!(
+                    e.kind(),
+                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                ) {
+                    (408, "Request body timeout.".into())
+                } else {
+                    (400, "Incomplete HTTP request body.".into())
+                }
+            })?;
+            if n == 0 {
+                return Err((400, "Incomplete HTTP request body.".into()));
+            }
+            body.extend_from_slice(&chunk[..n]);
+            remaining -= n;
+        }
     }
 
     Ok(Some(HttpRequest {
         method,
         path,
         query,
+        headers,
         body,
     }))
 }
@@ -508,6 +736,11 @@ fn route_request(req: &HttpRequest, state: &Arc<RwLock<NodeState>>) -> HttpRespo
                             Err((s, m)) => HttpResponse::error(s, &m),
                         };
                     }
+                } else if !rest.contains('/') && req.method == "GET" {
+                    return match decode_percent(rest) {
+                        Ok(id) => handle_venue_get(&id, state),
+                        Err((s, m)) => HttpResponse::error(s, &m),
+                    };
                 }
             }
             if let Some(raw_digest) = req.path.strip_prefix("/api/v1/vault/") {
@@ -517,7 +750,7 @@ fn route_request(req: &HttpRequest, state: &Arc<RwLock<NodeState>>) -> HttpRespo
                 };
                 return match req.method.as_str() {
                     "GET" => handle_vault_get(&digest, state),
-                    "PUT" => handle_vault_put(&digest, &req.body, state),
+                    "PUT" => handle_vault_put(&digest, req, state),
                     _ => HttpResponse::error(405, "Method not allowed for vault object."),
                 };
             }
@@ -532,7 +765,9 @@ fn capabilities_json() -> &'static str {
 }
 
 fn handle_health(state: &Arc<RwLock<NodeState>>) -> HttpResponse {
-    let st = state.read().unwrap();
+    let Ok(st) = state.read() else {
+        return HttpResponse::error(500, "Internal server error.");
+    };
     let uptime = st.started_at.elapsed().as_secs();
     HttpResponse::json(
         200,
@@ -546,24 +781,29 @@ fn handle_health(state: &Arc<RwLock<NodeState>>) -> HttpResponse {
 }
 
 fn handle_info(state: &Arc<RwLock<NodeState>>) -> HttpResponse {
-    let st = state.read().unwrap();
+    let Ok(st) = state.read() else {
+        return HttpResponse::error(500, "Internal server error.");
+    };
     let uptime = st.started_at.elapsed().as_secs();
     HttpResponse::json(
         200,
         format!(
-            "{{\"protocol\":\"{NODE_PROTOCOL}\",\"engine\":\"{NODE_ENGINE}\",\"version\":\"{}\",\"origin\":\"{}\",\"nodeKey\":\"{}\",\"uptimeSeconds\":{uptime},\"capabilities\":{},\"limits\":{{\"maxBodyBytes\":{},\"maxVaultBytes\":{}}}}}",
+            "{{\"protocol\":\"{NODE_PROTOCOL}\",\"engine\":\"{NODE_ENGINE}\",\"version\":\"{}\",\"origin\":\"{}\",\"nodeKey\":\"{}\",\"uptimeSeconds\":{uptime},\"capabilities\":{},\"limits\":{{\"maxBodyBytes\":{},\"maxVaultBytes\":{},\"maxConnections\":{}}}}}",
             env!("CARGO_PKG_VERSION"),
             escape_json(&st.origin),
             escape_json(&st.node_key),
             capabilities_json(),
             st.config.max_body_bytes,
             st.config.max_vault_bytes,
+            st.config.max_connections,
         ),
     )
 }
 
 fn handle_catalog(state: &Arc<RwLock<NodeState>>) -> HttpResponse {
-    let st = state.read().unwrap();
+    let Ok(st) = state.read() else {
+        return HttpResponse::error(500, "Internal server error.");
+    };
     let mut repos_json = String::from("[");
     for (i, repo) in st.repos.values().enumerate() {
         if i > 0 {
@@ -596,21 +836,76 @@ fn handle_catalog(state: &Arc<RwLock<NodeState>>) -> HttpResponse {
 }
 
 fn handle_identities_list(state: &Arc<RwLock<NodeState>>) -> HttpResponse {
-    let st = state.read().unwrap();
+    let Ok(st) = state.read() else {
+        return HttpResponse::error(500, "Internal server error.");
+    };
     let mut arr = String::from("[");
-    for (i, log) in st.identities.values().enumerate() {
+    for (i, id) in st.identities.values().enumerate() {
         if i > 0 {
             arr.push(',');
         }
         arr.push_str(&format!(
             "{{\"person\":\"{}\",\"head\":\"{}\",\"entries\":{}}}",
-            escape_json(&log.person),
-            escape_json(&log.head),
-            log.entries.len()
+            escape_json(&id.person),
+            escape_json(&id.head),
+            id.entries.len()
         ));
     }
     arr.push(']');
     HttpResponse::json(200, format!("{{\"identities\":{arr}}}"))
+}
+
+fn parse_keylog_entries_from_json(val: &JsonValue) -> Result<Vec<SignedKeylogEntry>, String> {
+    let raw_log = val
+        .get("log")
+        .or(Some(val))
+        .and_then(JsonValue::as_array)
+        .filter(|a| !a.is_empty())
+        .ok_or_else(|| "Expected non-empty key log array.".to_owned())?;
+    let mut entries = Vec::with_capacity(raw_log.len());
+    for item in raw_log {
+        let b64 = item
+            .get("bytes")
+            .and_then(JsonValue::as_str)
+            .ok_or_else(|| "Key log entry missing bytes.".to_owned())?;
+        let sigs = item
+            .get("signatures")
+            .and_then(JsonValue::as_array)
+            .ok_or_else(|| "Key log entry missing signatures.".to_owned())?;
+        let bytes = decode_base64(b64).map_err(|_| "Invalid base64 in key log entry.".to_owned())?;
+        let mut signatures = Vec::with_capacity(sigs.len());
+        for s in sigs {
+            let ss = s
+                .as_str()
+                .ok_or_else(|| "Signature must be a string.".to_owned())?;
+            signatures.push(ss.to_owned());
+        }
+        entries.push(SignedKeylogEntry { bytes, signatures });
+    }
+    Ok(entries)
+}
+
+fn serialize_keylog_entries_json(entries: &[SignedKeylogEntry]) -> String {
+    let mut out = String::from("[");
+    for (i, e) in entries.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        out.push_str("{\"bytes\":\"");
+        out.push_str(&encode_base64(&e.bytes));
+        out.push_str("\",\"signatures\":[");
+        for (j, sig) in e.signatures.iter().enumerate() {
+            if j > 0 {
+                out.push(',');
+            }
+            out.push('"');
+            out.push_str(&escape_json(sig));
+            out.push('"');
+        }
+        out.push_str("]}");
+    }
+    out.push(']');
+    out
 }
 
 fn handle_identity_register(body: &[u8], state: &Arc<RwLock<NodeState>>) -> HttpResponse {
@@ -621,40 +916,80 @@ fn handle_identity_register(body: &[u8], state: &Arc<RwLock<NodeState>>) -> Http
         Ok(v) => v,
         Err(e) => return HttpResponse::error(400, &format!("Invalid JSON: {e}")),
     };
-    let raw_log = match val.get("log").or(Some(&val)).and_then(JsonValue::as_array) {
-        Some(a) if !a.is_empty() => a,
-        _ => return HttpResponse::error(400, "Expected non-empty key log array."),
+    let entries = match parse_keylog_entries_from_json(&val) {
+        Ok(e) => e,
+        Err(m) => return HttpResponse::error(400, &m),
     };
-    let mut entries = Vec::with_capacity(raw_log.len());
-    for item in raw_log {
-        let Some(b64) = item.get("bytes").and_then(JsonValue::as_str) else {
-            return HttpResponse::error(400, "Key log entry missing bytes.");
-        };
-        let Some(sigs) = item.get("signatures").and_then(JsonValue::as_array) else {
-            return HttpResponse::error(400, "Key log entry missing signatures.");
-        };
-        let Ok(bytes) = decode_base64(b64) else {
-            return HttpResponse::error(400, "Invalid base64 in key log entry.");
-        };
-        let mut signatures = Vec::with_capacity(sigs.len());
-        for s in sigs {
-            let Some(ss) = s.as_str() else {
-                return HttpResponse::error(400, "Signature must be a string.");
-            };
-            signatures.push(ss.to_owned());
-        }
-        entries.push(SignedKeylogEntry { bytes, signatures });
-    }
+
+    // Verify full keylog cryptographically OUTSIDE the write lock.
     let verified = match verify_log(&entries) {
         Ok(v) => v,
         Err(reason) => return HttpResponse::error(403, &format!("Invalid key log: {reason}")),
     };
+
+    let (require_hw, data_dir) = match state.read() {
+        Ok(st) => (st.config.require_hardware, st.config.data_dir.clone()),
+        Err(_) => return HttpResponse::error(500, "Internal server error."),
+    };
+    if require_hw {
+        let head_devices = verified
+            .entries
+            .last()
+            .map(|e| e.entry.devices.as_slice())
+            .unwrap_or(&[]);
+        if !has_hardware(head_devices) {
+            return HttpResponse::error(
+                400,
+                "Identity head must contain at least one hardware-backed key on this node.",
+            );
+        }
+    }
+
     let person = verified.person.clone();
     let head = verified.head.clone();
     let count = verified.entries.len();
-    state.write().unwrap().identities.insert(person.clone(), verified);
+
+    let status = {
+        let Ok(mut st) = state.write() else {
+            return HttpResponse::error(500, "Internal server error.");
+        };
+        if let Some(existing) = st.identities.get(&person) {
+            match compare_logs(&verified, existing) {
+                LogRelation::Same => return HttpResponse::json(
+                    200,
+                    format!(
+                        "{{\"person\":\"{}\",\"head\":\"{}\",\"entries\":{count}}}",
+                        escape_json(&person),
+                        escape_json(&head)
+                    ),
+                ),
+                LogRelation::Behind => {
+                    return HttpResponse::error(409, "Key log rollback refused.");
+                }
+                LogRelation::Conflict | LogRelation::OtherPerson => {
+                    return HttpResponse::error(409, "Key log conflict refused.");
+                }
+                LogRelation::Ahead => {
+                    st.identities.insert(person.clone(), verified);
+                    200u16
+                }
+            }
+        } else {
+            st.identities.insert(person.clone(), verified);
+            201u16
+        }
+    };
+
+    // Persist verified keylog atomically outside the write lock.
+    if let Some(hex) = person.strip_prefix("keylog1:") {
+        if let Ok(path) = safe_data_join(&data_dir, &["identities", &format!("{hex}.json")]) {
+            let payload = serialize_keylog_entries_json(&entries);
+            let _ = write_atomic_0600(&path, payload.as_bytes());
+        }
+    }
+
     HttpResponse::json(
-        201,
+        status,
         format!(
             "{{\"person\":\"{}\",\"head\":\"{}\",\"entries\":{count}}}",
             escape_json(&person),
@@ -664,12 +999,20 @@ fn handle_identity_register(body: &[u8], state: &Arc<RwLock<NodeState>>) -> Http
 }
 
 fn handle_venues_list(state: &Arc<RwLock<NodeState>>) -> HttpResponse {
-    let st = state.read().unwrap();
+    let Ok(st) = state.read() else {
+        return HttpResponse::error(500, "Internal server error.");
+    };
+    let now_ms = now_unix_ms();
     let mut arr = String::from("[");
-    for (i, stored) in st.venues.values().enumerate() {
-        if i > 0 {
+    let mut first = true;
+    for stored in st.venues.values() {
+        if venue_record_status(&stored.tip.record.body, now_ms) != VenueStatus::Active {
+            continue;
+        }
+        if !first {
             arr.push(',');
         }
+        first = false;
         arr.push_str(&format!(
             "{{\"id\":\"{}\",\"venue\":\"{}\",\"historyCount\":{}}}",
             escape_json(&stored.tip.id),
@@ -679,6 +1022,62 @@ fn handle_venues_list(state: &Arc<RwLock<NodeState>>) -> HttpResponse {
     }
     arr.push(']');
     HttpResponse::json(200, format!("{{\"venues\":{arr},\"nextCursor\":null}}"))
+}
+
+fn handle_venue_get(venue_id: &str, state: &Arc<RwLock<NodeState>>) -> HttpResponse {
+    if !is_venue_id(venue_id) {
+        return HttpResponse::error(400, "Invalid venue ID (expected venue1:<64 hex>).");
+    }
+    let Ok(st) = state.read() else {
+        return HttpResponse::error(500, "Internal server error.");
+    };
+    let Some(stored) = st.venues.get(venue_id) else {
+        return HttpResponse::error(404, "Curated venue not found.");
+    };
+    let status = venue_record_status(&stored.tip.record.body, now_unix_ms());
+    if status == VenueStatus::Scheduled {
+        return HttpResponse::error(404, "Curated venue not found.");
+    }
+    let status_str = match status {
+        VenueStatus::Active => "active",
+        VenueStatus::Expired => "expired",
+        VenueStatus::Scheduled => "scheduled",
+    };
+    HttpResponse::json(
+        200,
+        format!(
+            "{{\"id\":\"{}\",\"venue\":\"{}\",\"status\":\"{status_str}\",\"title\":\"{}\",\"curator\":\"{}\",\"sequence\":{},\"historyCount\":{},\"statement\":{{\"recordBytesBase64\":\"{}\",\"signer\":{{\"key\":\"{}\",\"keylog\":\"{}\",\"signature\":\"{}\"}}}}}}",
+            escape_json(&stored.tip.id),
+            escape_json(&stored.tip.record.venue),
+            escape_json(&stored.tip.record.body.title),
+            escape_json(&stored.tip.record.body.curator),
+            stored.tip.record.body.sequence,
+            stored.history.len(),
+            escape_json(&stored.tip.statement.record_bytes_base64),
+            escape_json(&stored.tip.statement.signer.key),
+            escape_json(&stored.tip.statement.signer.keylog),
+            escape_json(&stored.tip.statement.signer.signature),
+        ),
+    )
+}
+
+fn serialize_venue_history_json(history: &[VerifiedVenueStatement]) -> String {
+    let mut arr = String::from("[");
+    for (i, issue) in history.iter().enumerate() {
+        if i > 0 {
+            arr.push(',');
+        }
+        arr.push_str(&format!(
+            "{{\"id\":\"{}\",\"statement\":{{\"recordBytesBase64\":\"{}\",\"signer\":{{\"key\":\"{}\",\"keylog\":\"{}\",\"signature\":\"{}\"}}}}}}",
+            escape_json(&issue.id),
+            escape_json(&issue.statement.record_bytes_base64),
+            escape_json(&issue.statement.signer.key),
+            escape_json(&issue.statement.signer.keylog),
+            escape_json(&issue.statement.signer.signature),
+        ));
+    }
+    arr.push(']');
+    arr
 }
 
 fn handle_venue_publish(body: &[u8], state: &Arc<RwLock<NodeState>>) -> HttpResponse {
@@ -715,82 +1114,70 @@ fn handle_venue_publish(body: &[u8], state: &Arc<RwLock<NodeState>>) -> HttpResp
         },
     };
 
+    // P1-2: Verify SSHSIG ONCE outside the write lock!
+    let pre = match verify_venue_signature_only(&stmt) {
+        Ok(v) => v,
+        Err(e) => return HttpResponse::error(e.http_status(), e.message()),
+    };
     let now_ms = now_unix_ms();
-    let mut st = state.write().unwrap();
-    let require_hw = st.config.require_hardware;
-
-    // First run verify-before-parse with no previous hint to verify signature & extract venue ID.
-    let pre = verify_signed_venue_statement(&stmt, None, now_ms, require_hw, |curator| {
-        st.identities.get(curator).cloned()
-    });
-    let verified = match pre {
-        Ok(v) => {
-            if let Some(existing) = st.venues.get(&v.record.venue) {
-                let prev = PreviousVenue {
-                    id: existing.tip.id.clone(),
-                    sequence: existing.tip.record.body.sequence,
-                    curator: existing.tip.record.body.curator.clone(),
-                };
-                match verify_signed_venue_statement(
-                    &stmt,
-                    Some(&prev),
-                    now_ms,
-                    require_hw,
-                    |curator| st.identities.get(curator).cloned(),
-                ) {
-                    Ok(v2) => v2,
-                    Err(e) => return HttpResponse::error(e.http_status(), e.message()),
-                }
-            } else {
-                v
-            }
-        }
-        Err(e) if e.http_status() == 409 => {
-            // Sequence > 0: check against existing venue tip after signature was already verified.
-            let Ok(raw_bytes) = decode_base64(&stmt.record_bytes_base64) else {
-                return HttpResponse::error(400, "Invalid base64.");
-            };
-            let Ok(rec) = xpscapes_protocol::venue::decode_venue_record(&raw_bytes, now_ms) else {
-                return HttpResponse::error(400, "Invalid venue record.");
-            };
-            let Some(existing) = st.venues.get(&rec.venue) else {
-                return HttpResponse::error(e.http_status(), e.message());
-            };
-            let prev = PreviousVenue {
-                id: existing.tip.id.clone(),
-                sequence: existing.tip.record.body.sequence,
-                curator: existing.tip.record.body.curator.clone(),
-            };
-            match verify_signed_venue_statement(
-                &stmt,
-                Some(&prev),
-                now_ms,
-                require_hw,
-                |curator| st.identities.get(curator).cloned(),
-            ) {
-                Ok(v2) => v2,
-                Err(e2) => return HttpResponse::error(e2.http_status(), e2.message()),
-            }
-        }
+    let decoded_preview = match decode_venue_record(&pre.record_bytes, now_ms) {
+        Ok(r) => r,
         Err(e) => return HttpResponse::error(e.http_status(), e.message()),
     };
 
-    let venue_id = verified.record.venue.clone();
-    let stmt_id = verified.id.clone();
-    let entry = st.venues.entry(venue_id.clone()).or_insert_with(|| StoredVenue {
-        tip: verified.clone(),
-        history: Vec::new(),
-    });
-    entry.tip = verified.clone();
-    entry.history.push(verified);
-    let history_count = entry.history.len();
+    let (venue_id, stmt_id, history_snapshot, data_dir) = {
+        let Ok(mut st) = state.write() else {
+            return HttpResponse::error(500, "Internal server error.");
+        };
+        let require_hw = st.config.require_hardware;
+        let prev = st.venues.get(&decoded_preview.venue).map(|existing| PreviousVenue {
+            id: existing.tip.id.clone(),
+            sequence: existing.tip.record.body.sequence,
+            curator: existing.tip.record.body.curator.clone(),
+        });
+        let verified = match validate_verified_venue_bytes(
+            &stmt,
+            &pre,
+            prev.as_ref(),
+            now_ms,
+            require_hw,
+            |curator| st.identities.get(curator).cloned(),
+        ) {
+            Ok(v) => v,
+            Err(e) => return HttpResponse::error(e.http_status(), e.message()),
+        };
+
+        let venue_id = verified.record.venue.clone();
+        let stmt_id = verified.id.clone();
+        let entry = st.venues.entry(venue_id.clone()).or_insert_with(|| StoredVenue {
+            tip: verified.clone(),
+            history: Vec::new(),
+        });
+        entry.tip = verified.clone();
+        entry.history.push(verified);
+        (
+            venue_id,
+            stmt_id,
+            entry.history.clone(),
+            st.config.data_dir.clone(),
+        )
+    };
+
+    // Persist venue history atomically outside the write lock.
+    if let Some(hex) = venue_id.strip_prefix("venue1:") {
+        if let Ok(path) = safe_data_join(&data_dir, &["venues", &format!("{hex}.json")]) {
+            let payload = serialize_venue_history_json(&history_snapshot);
+            let _ = write_atomic_0600(&path, payload.as_bytes());
+        }
+    }
 
     HttpResponse::json(
         201,
         format!(
-            "{{\"id\":\"{}\",\"venue\":\"{}\",\"historyCount\":{history_count}}}",
+            "{{\"id\":\"{}\",\"venue\":\"{}\",\"historyCount\":{}}}",
             escape_json(&stmt_id),
-            escape_json(&venue_id)
+            escape_json(&venue_id),
+            history_snapshot.len(),
         ),
     )
 }
@@ -799,25 +1186,16 @@ fn handle_venue_history(venue_id: &str, state: &Arc<RwLock<NodeState>>) -> HttpR
     if !is_venue_id(venue_id) {
         return HttpResponse::error(400, "Invalid venue ID (expected venue1:<64 hex>).");
     }
-    let st = state.read().unwrap();
+    let Ok(st) = state.read() else {
+        return HttpResponse::error(500, "Internal server error.");
+    };
     let Some(stored) = st.venues.get(venue_id) else {
         return HttpResponse::error(404, "Venue history is not available.");
     };
-    let mut arr = String::from("[");
-    for (i, issue) in stored.history.iter().enumerate() {
-        if i > 0 {
-            arr.push(',');
-        }
-        arr.push_str(&format!(
-            "{{\"id\":\"{}\",\"statement\":{{\"recordBytesBase64\":\"{}\",\"signer\":{{\"key\":\"{}\",\"keylog\":\"{}\",\"signature\":\"{}\"}}}}}}",
-            escape_json(&issue.id),
-            escape_json(&issue.statement.record_bytes_base64),
-            escape_json(&issue.statement.signer.key),
-            escape_json(&issue.statement.signer.keylog),
-            escape_json(&issue.statement.signer.signature),
-        ));
+    if venue_record_status(&stored.tip.record.body, now_unix_ms()) == VenueStatus::Scheduled {
+        return HttpResponse::error(404, "Venue history is not available.");
     }
-    arr.push(']');
+    let arr = serialize_venue_history_json(&stored.history);
     HttpResponse::json(
         200,
         format!(
@@ -829,9 +1207,9 @@ fn handle_venue_history(venue_id: &str, state: &Arc<RwLock<NodeState>>) -> HttpR
     )
 }
 
+/// CAS layout matching `apps/node`: `vault/<prefix>/<hex>.bin`.
 fn vault_file_path(data_dir: &Path, prefix: &str, hex: &str) -> Result<PathBuf, (u16, String)> {
-    let fname = format!("{prefix}_{hex}.bin");
-    safe_data_join(data_dir, &["vault", &fname]).map_err(|e| (400, e.0))
+    safe_data_join(data_dir, &["vault", prefix, &format!("{hex}.bin")]).map_err(|e| (400, e.0))
 }
 
 fn handle_vault_get(digest: &str, state: &Arc<RwLock<NodeState>>) -> HttpResponse {
@@ -840,7 +1218,9 @@ fn handle_vault_get(digest: &str, state: &Arc<RwLock<NodeState>>) -> HttpRespons
         Err((s, m)) => return HttpResponse::error(s, &m),
     };
     let path = {
-        let st = state.read().unwrap();
+        let Ok(st) = state.read() else {
+            return HttpResponse::error(500, "Internal server error.");
+        };
         match vault_file_path(&st.config.data_dir, prefix, hex) {
             Ok(p) => p,
             Err((s, m)) => return HttpResponse::error(s, &m),
@@ -848,7 +1228,6 @@ fn handle_vault_get(digest: &str, state: &Arc<RwLock<NodeState>>) -> HttpRespons
     };
     match fs::read(&path) {
         Ok(bytes) => {
-            // Defense in depth: re-verify stored bytes match requested SHA-256 digest.
             if to_hex(&sha256(&bytes)) != hex {
                 return HttpResponse::error(500, "Stored vault object failed integrity check.");
             }
@@ -861,45 +1240,387 @@ fn handle_vault_get(digest: &str, state: &Arc<RwLock<NodeState>>) -> HttpRespons
     }
 }
 
-fn handle_vault_put(digest: &str, body: &[u8], state: &Arc<RwLock<NodeState>>) -> HttpResponse {
+/// Verifies `X-XP-Auth` (`xpscapes-vault-put@1`) matching `apps/node/src/modules/vault/_services/vault-service.ts`.
+fn verify_vault_put_auth(
+    target_id: &str,
+    auth_header: Option<&str>,
+    expected_origin: &str,
+    max_clock_skew_ms: i64,
+    require_hardware: bool,
+    state: &Arc<RwLock<NodeState>>,
+) -> Result<(), (u16, String)> {
+    let raw_header = auth_header
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| {
+            (
+                401,
+                "Missing X-XP-Auth header (base64 JSON { recordBytesBase64, signer }).".to_owned(),
+            )
+        })?;
+    if raw_header.len() > MAX_VAULT_AUTH_HEADER_BYTES {
+        return Err((413, "X-XP-Auth header too large.".into()));
+    }
+    let decoded = decode_base64(raw_header)
+        .map_err(|_| (400, "Malformed X-XP-Auth header.".to_owned()))?;
+    let text = std::str::from_utf8(&decoded)
+        .map_err(|_| (400, "Malformed X-XP-Auth header.".to_owned()))?;
+    let parsed = parse_json(text).map_err(|_| (400, "Malformed X-XP-Auth header.".to_owned()))?;
+
+    let record_b64 = parsed
+        .get("recordBytesBase64")
+        .and_then(JsonValue::as_str)
+        .ok_or_else(|| (400, "Missing recordBytesBase64 in X-XP-Auth.".to_owned()))?;
+    let record_bytes = decode_base64(record_b64)
+        .map_err(|_| (400, "Invalid base64 in X-XP-Auth recordBytesBase64.".to_owned()))?;
+    if record_bytes.len() > MAX_VAULT_PUT_RECORD_BYTES {
+        return Err((413, "vault-put record exceeds 64 KiB.".into()));
+    }
+
+    let signer = parsed
+        .get("signer")
+        .ok_or_else(|| (400, "Missing signer { key, keylog, signature } in X-XP-Auth.".to_owned()))?;
+    let (Some(key_raw), Some(keylog_head), Some(sig_text)) = (
+        signer.get("key").and_then(JsonValue::as_str),
+        signer.get("keylog").and_then(JsonValue::as_str),
+        signer.get("signature").and_then(JsonValue::as_str),
+    ) else {
+        return Err((
+            400,
+            "Missing signer { key, keylog, signature } in X-XP-Auth.".into(),
+        ));
+    };
+
+    let normalized_key =
+        key_line(key_raw).map_err(|_| (400, "Invalid signer public key format.".to_owned()))?;
+    let pub_key = read_public_key(&normalized_key)
+        .map_err(|_| (400, "Invalid signer public key format.".to_owned()))?;
+
+    // STRICT VERIFY-BEFORE-PARSE over raw record bytes.
+    let policy = SshSigPolicy {
+        namespace: VAULT_PUT_NAMESPACE.to_owned(),
+        key: pub_key.blob.clone(),
+        application: XPSCAPES_APPLICATION.to_owned(),
+        present: true,
+        verified: true,
+        counter_above: None,
+    };
+    match verify_signature(sig_text, &record_bytes, &policy) {
+        SshSigResult::Valid { .. } => {}
+        SshSigResult::Invalid(r) | SshSigResult::Unsupported(r) => {
+            return Err((403, format!("vault-put signature invalid: {r}")));
+        }
+    }
+
+    // Decode canonical `map@1` vault-put record.
+    let root = decode_canonical(&record_bytes)
+        .map_err(|e| (400, format!("Invalid vault-put canonical record: {e}")))?;
+    let reencoded = encode_canonical(&root)
+        .map_err(|e| (400, format!("Invalid vault-put canonical record: {e}")))?;
+    if reencoded != record_bytes {
+        return Err((400, "vault-put record is not canonical.".into()));
+    }
+    let rec = read_canonical_record(&root, Some("map@1"))
+        .map_err(|_| (400, "vault-put record must be a canonical map.".to_owned()))?;
+    const KEYS: [&str; 7] = ["v", "kind", "node", "owner", "ids", "issued", "expires"];
+    if rec.fields.len() != KEYS.len() || !KEYS.iter().all(|k| rec.fields.contains_key(*k)) {
+        return Err((400, "vault-put record must contain exact required fields.".into()));
+    }
+    let (CanonicalValue::Int(1), CanonicalValue::Str(kind)) =
+        (rec.fields["v"], rec.fields["kind"])
+    else {
+        return Err((400, "Expected v:1 and kind:\"vault-put\".".into()));
+    };
+    if kind != "vault-put" {
+        return Err((400, "Expected v:1 and kind:\"vault-put\".".into()));
+    }
+    let CanonicalValue::Str(node_origin) = rec.fields["node"] else {
+        return Err((403, "vault-put record node mismatch.".into()));
+    };
+    if node_origin != expected_origin {
+        return Err((
+            403,
+            format!("vault-put record is bound to another node (expected {expected_origin})."),
+        ));
+    }
+    let CanonicalValue::Str(owner) = rec.fields["owner"] else {
+        return Err((400, "Invalid owner person ID in vault-put record.".into()));
+    };
+    if !is_valid_keylog_id(owner) {
+        return Err((400, "Invalid owner person ID in vault-put record.".into()));
+    }
+    let CanonicalValue::List(ids_list) = rec.fields["ids"] else {
+        return Err((400, "vault-put ids must be a list.".into()));
+    };
+    if ids_list.is_empty() || ids_list.len() > MAX_VAULT_BATCH_IDS {
+        return Err((
+            400,
+            format!("vault-put ids must contain 1..{MAX_VAULT_BATCH_IDS} cipher1:/env1: IDs."),
+        ));
+    }
+    let mut authorized = false;
+    for item in ids_list {
+        let CanonicalValue::Str(id_str) = item else {
+            return Err((400, "Every ID in vault-put.ids must be a string.".into()));
+        };
+        if !(is_cipher_id(id_str) || is_envelope_id(id_str)) {
+            return Err((
+                400,
+                "Every ID in vault-put.ids must match cipher1:<64 hex> or env1:<64 hex>.".into(),
+            ));
+        }
+        if id_str == target_id {
+            authorized = true;
+        }
+    }
+    if !authorized {
+        return Err((
+            403,
+            format!("Signed vault-put record does not authorize object {target_id}."),
+        ));
+    }
+
+    let (CanonicalValue::Str(issued), CanonicalValue::Str(expires)) =
+        (rec.fields["issued"], rec.fields["expires"])
+    else {
+        return Err((400, "Invalid issued/expires in vault-put record.".into()));
+    };
+    let issued_ms = parse_iso_ms(issued, "vault-put.issued")
+        .map_err(|e| (400, e.message().to_owned()))?;
+    let expires_ms = parse_iso_ms(expires, "vault-put.expires")
+        .map_err(|e| (400, e.message().to_owned()))?;
+    let now_ms = now_unix_ms();
+    if expires_ms <= issued_ms || expires_ms - issued_ms > MAX_VAULT_LEASE_MS {
+        return Err((
+            400,
+            "vault-put expires must be after issued and at most 1 hour later.".into(),
+        ));
+    }
+    if issued_ms > now_ms.saturating_add(max_clock_skew_ms) {
+        return Err((400, "vault-put issued timestamp is in the future.".into()));
+    }
+    if now_ms >= expires_ms {
+        return Err((403, "vault-put authorization record has expired.".into()));
+    }
+
+    // Check owner keylog & human custody.
+    let owner_state = {
+        let Ok(st) = state.read() else {
+            return Err((500, "Internal server error.".into()));
+        };
+        st.identities
+            .get(owner)
+            .cloned()
+            .ok_or_else(|| {
+                (
+                    403,
+                    "Vault owner identity is not registered on this node.".to_owned(),
+                )
+            })?
+    };
+
+    let stmt_id = statement_id(&record_bytes);
+    let idx = match signer_at(&owner_state, keylog_head, &normalized_key, &stmt_id, None) {
+        SignerCheck::Valid(i) => i,
+        SignerCheck::Invalid(r) | SignerCheck::CannotVerify(r) => {
+            return Err((403, format!("Vault signer device rejected: {r}")));
+        }
+    };
+    if !meets_human_custody(&owner_state.entries[idx].entry.devices, &normalized_key) {
+        return Err((
+            403,
+            "Vault signer does not satisfy human custody policy.".into(),
+        ));
+    }
+    if require_hardware && !suite_info(&pub_key.key_type).is_some_and(Suite::is_hardware) {
+        return Err((
+            403,
+            "Vault uploads require a hardware-backed human signing key.".into(),
+        ));
+    }
+    Ok(())
+}
+
+fn handle_vault_put(
+    digest: &str,
+    req: &HttpRequest,
+    state: &Arc<RwLock<NodeState>>,
+) -> HttpResponse {
     let (prefix, expected_hex) = match parse_vault_digest(digest) {
         Ok(p) => p,
         Err((s, m)) => return HttpResponse::error(s, &m),
     };
-    let actual_hex = to_hex(&sha256(body));
+
+    let (origin, data_dir, max_vault, skew, req_hw, allow_unauth) = match state.read() {
+        Ok(st) => (
+            st.origin.clone(),
+            st.config.data_dir.clone(),
+            st.config.max_vault_bytes,
+            st.config.max_clock_skew_ms,
+            st.config.require_hardware,
+            st.config.allow_unauthenticated_local_vault,
+        ),
+        Err(_) => return HttpResponse::error(500, "Internal server error."),
+    };
+
+    if !allow_unauth {
+        let auth_hdr = req.headers.get("x-xp-auth").map(String::as_str);
+        if let Err((status, msg)) =
+            verify_vault_put_auth(digest, auth_hdr, &origin, skew, req_hw, state)
+        {
+            return HttpResponse::error(status, &msg);
+        }
+    }
+
+    if req.body.len() > max_vault {
+        return HttpResponse::error(413, "Vault object exceeds maximum size.");
+    }
+    let actual_hex = to_hex(&sha256(&req.body));
     if actual_hex != expected_hex {
         return HttpResponse::error(
             400,
-            &format!(
-                "Vault object digest mismatch: expected {expected_hex}, got {actual_hex}."
-            ),
+            &format!("Vault object digest mismatch: expected {expected_hex}, got {actual_hex}."),
         );
     }
 
-    let mut st = state.write().unwrap();
-    if body.len() > st.config.max_vault_bytes {
-        return HttpResponse::error(413, "Vault object exceeds maximum size.");
-    }
-    let path = match vault_file_path(&st.config.data_dir, prefix, expected_hex) {
+    let path = match vault_file_path(&data_dir, prefix, expected_hex) {
         Ok(p) => p,
         Err((s, m)) => return HttpResponse::error(s, &m),
     };
     let existed = path.exists();
     if !existed {
-        if let Err(e) = fs::write(&path, body) {
+        // Atomic write OUTSIDE the state lock!
+        if let Err(e) = write_atomic_0600(&path, &req.body) {
             return HttpResponse::error(500, &format!("Failed to write vault object: {e}"));
         }
-        st.vault_count += 1;
+        if let Ok(mut st) = state.write() {
+            st.vault_count += 1;
+        }
     }
+
     let status = if existed { 200 } else { 201 };
     HttpResponse::json(
         status,
         format!(
             "{{\"status\":{status},\"id\":\"{}\",\"bytes\":{}}}",
             escape_json(digest),
-            body.len()
+            req.body.len()
         ),
     )
+}
+
+fn load_persisted_identities(data_dir: &Path) -> Result<BTreeMap<String, LogState>, NodeError> {
+    let dir = safe_data_join(data_dir, &["identities"])?;
+    let mut out = BTreeMap::new();
+    let Ok(rd) = fs::read_dir(&dir) else {
+        return Ok(out);
+    };
+    for ent in rd.flatten() {
+        let path = ent.path();
+        if path.extension().and_then(|e| e.to_str()) != Some("json") {
+            continue;
+        }
+        if let Ok(raw) = fs::read_to_string(&path) {
+            if let Ok(val) = parse_json(&raw) {
+                if let Ok(entries) = parse_keylog_entries_from_json(&val) {
+                    if let Ok(state) = verify_log(&entries) {
+                        out.insert(state.person.clone(), state);
+                    }
+                }
+            }
+        }
+    }
+    Ok(out)
+}
+
+fn load_persisted_venues(
+    data_dir: &Path,
+    identities: &BTreeMap<String, LogState>,
+    require_hardware: bool,
+) -> BTreeMap<String, StoredVenue> {
+    let mut out = BTreeMap::new();
+    let Ok(dir) = safe_data_join(data_dir, &["venues"]) else {
+        return out;
+    };
+    let Ok(rd) = fs::read_dir(&dir) else {
+        return out;
+    };
+    let now_ms = now_unix_ms();
+    for ent in rd.flatten() {
+        let path = ent.path();
+        if path.extension().and_then(|e| e.to_str()) != Some("json") {
+            continue;
+        }
+        let Ok(raw) = fs::read_to_string(&path) else {
+            continue;
+        };
+        let Ok(JsonValue::Array(items)) = parse_json(&raw) else {
+            continue;
+        };
+        let mut chain: Vec<VerifiedVenueStatement> = Vec::new();
+        let mut ok = true;
+        for item in items {
+            let Some(stmt_val) = item.get("statement") else {
+                ok = false;
+                break;
+            };
+            let (Some(b64), Some(sv)) = (
+                stmt_val.get("recordBytesBase64").and_then(JsonValue::as_str),
+                stmt_val.get("signer"),
+            ) else {
+                ok = false;
+                break;
+            };
+            let (Some(k), Some(kl), Some(sig)) = (
+                sv.get("key").and_then(JsonValue::as_str),
+                sv.get("keylog").and_then(JsonValue::as_str),
+                sv.get("signature").and_then(JsonValue::as_str),
+            ) else {
+                ok = false;
+                break;
+            };
+            let stmt = SignedVenueStatement {
+                record_bytes_base64: b64.to_owned(),
+                signer: VenueSigner {
+                    key: k.to_owned(),
+                    keylog: kl.to_owned(),
+                    signature: sig.to_owned(),
+                },
+            };
+            let prev = chain.last().map(|p| PreviousVenue {
+                id: p.id.clone(),
+                sequence: p.record.body.sequence,
+                curator: p.record.body.curator.clone(),
+            });
+            match verify_venue_signature_only(&stmt).and_then(|pre| {
+                validate_verified_venue_bytes(
+                    &stmt,
+                    &pre,
+                    prev.as_ref(),
+                    now_ms,
+                    require_hardware,
+                    |curator| identities.get(curator).cloned(),
+                )
+            }) {
+                Ok(verified) => chain.push(verified),
+                Err(_) => {
+                    ok = false;
+                    break;
+                }
+            }
+        }
+        if ok {
+            if let Some(tip) = chain.last().cloned() {
+                out.insert(
+                    tip.record.venue.clone(),
+                    StoredVenue {
+                        tip,
+                        history: chain,
+                    },
+                );
+            }
+        }
+    }
+    out
 }
 
 fn escape_json(s: &str) -> String {
@@ -908,9 +1629,15 @@ fn escape_json(s: &str) -> String {
         match ch {
             '"' => out.push_str("\\\""),
             '\\' => out.push_str("\\\\"),
+            '\u{08}' => out.push_str("\\b"),
+            '\u{0C}' => out.push_str("\\f"),
             '\n' => out.push_str("\\n"),
             '\r' => out.push_str("\\r"),
             '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => {
+                use std::fmt::Write;
+                let _ = write!(out, "\\u{:04x}", c as u32);
+            }
             c => out.push(c),
         }
     }
@@ -920,8 +1647,7 @@ fn escape_json(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::AtomicU64;
-    use xpscapes_protocol::codec::encode_base64;
+    use xpscapes_protocol::sha256::from_hex;
 
     static TEST_SEQ: AtomicU64 = AtomicU64::new(0);
 
@@ -937,18 +1663,10 @@ mod tests {
         dir
     }
 
-    fn http_call(addr: SocketAddr, method: &str, path: &str, body: &[u8]) -> (u16, Vec<u8>) {
+    fn http_raw(addr: SocketAddr, raw_req: &[u8]) -> (u16, Vec<u8>) {
         let mut stream = TcpStream::connect(addr).unwrap();
-        let req = format!(
-            "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-            body.len()
-        );
-        stream.write_all(req.as_bytes()).unwrap();
-        if !body.is_empty() {
-            stream.write_all(body).unwrap();
-        }
+        stream.write_all(raw_req).unwrap();
         stream.flush().unwrap();
-
         let mut raw = Vec::new();
         stream.read_to_end(&mut raw).unwrap();
         let sep = raw
@@ -968,20 +1686,31 @@ mod tests {
         (status, raw[sep + 4..].to_vec())
     }
 
+    fn http_call(addr: SocketAddr, method: &str, path: &str, body: &[u8]) -> (u16, Vec<u8>) {
+        let mut req = format!(
+            "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len()
+        )
+        .into_bytes();
+        req.extend_from_slice(body);
+        http_raw(addr, &req)
+    }
+
     #[test]
-    fn boots_ephemeral_server_and_serves_all_core_endpoints() {
-        let dir = temp_node_dir("full");
+    fn boots_ephemeral_server_enforces_auth_cas_and_http_hardening() {
+        let dir = temp_node_dir("hardened");
         let mut cfg = NodeConfig::local(&dir);
         cfg.max_vault_bytes = 4096;
+        // Default: allow_unauthenticated_local_vault == false!
         let server = NodeServer::bind(cfg).unwrap();
         let addr = server.addr();
 
-        // 1. Health & Info & Catalog
+        // 1. Health, Info, Catalog
         let (st, body) = http_call(addr, "GET", "/api/v1/health", &[]);
         assert_eq!(st, 200);
-        let h_str = std::str::from_utf8(&body).unwrap();
-        assert!(h_str.contains("\"protocol\":\"xpscapes-node@1\""));
-        assert!(h_str.contains("\"engine\":\"rust\""));
+        assert!(std::str::from_utf8(&body)
+            .unwrap()
+            .contains("\"engine\":\"rust\""));
 
         let (st, body) = http_call(addr, "GET", "/api/v1/info", &[]);
         assert_eq!(st, 200);
@@ -999,32 +1728,40 @@ mod tests {
         assert_eq!(st, 200);
         assert!(std::str::from_utf8(&body).unwrap().contains("first-light"));
 
-        // 2. Ciphertext CAS PUT & GET + tampered-digest rejection + size cap
+        // 2. Unauthenticated Vault PUT MUST return 401 by default!
         let cipher_bytes = b"XPV1_opaque_ciphertext_payload_test_bytes";
         let digest = format!("cipher1:{}", to_hex(&sha256(cipher_bytes)));
         let (st, _) = http_call(addr, "PUT", &format!("/api/v1/vault/{digest}"), cipher_bytes);
-        assert_eq!(st, 201);
+        assert_eq!(st, 401);
 
-        let (st, fetched) = http_call(addr, "GET", &format!("/api/v1/vault/{digest}"), &[]);
-        assert_eq!(st, 200);
-        assert_eq!(fetched.as_slice(), cipher_bytes);
-
-        // Tampered digest MUST be rejected with 400!
+        // sha256: prefix MUST be rejected with 400 (only cipher1: / env1: permitted)
+        let bad_prefix = format!("sha256:{}", to_hex(&sha256(cipher_bytes)));
         let (st, _) = http_call(
             addr,
             "PUT",
-            &format!("/api/v1/vault/{digest}"),
-            b"TAMPERED_BYTES",
+            &format!("/api/v1/vault/{bad_prefix}"),
+            cipher_bytes,
         );
         assert_eq!(st, 400);
 
-        // Oversized vault PUT MUST be rejected with 413!
-        let big = vec![0x41u8; 5000];
-        let big_digest = format!("cipher1:{}", to_hex(&sha256(&big)));
-        let (st, _) = http_call(addr, "PUT", &format!("/api/v1/vault/{big_digest}"), &big);
+        // 3. HTTP/1.1 hardening: duplicate Content-Length -> 400; Transfer-Encoding -> 501; huge line -> 413
+        let (st, _) = http_raw(
+            addr,
+            b"GET /api/v1/health HTTP/1.1\r\nContent-Length: 0\r\nContent-Length: 0\r\n\r\n",
+        );
+        assert_eq!(st, 400);
+
+        let (st, _) = http_raw(
+            addr,
+            b"POST /api/v1/venues HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n",
+        );
+        assert_eq!(st, 501);
+
+        let huge_line = format!("GET /{} HTTP/1.1\r\n\r\n", "a".repeat(5000));
+        let (st, _) = http_raw(addr, huge_line.as_bytes());
         assert_eq!(st, 413);
 
-        // 3. Venue endpoint: invalid/forged signature MUST be rejected with 403 (verify-before-parse)!
+        // 4. Venue verify-before-parse rejection (403) + GET /api/v1/venues/<id> (404)
         let bad_venue = format!(
             "{{\"recordBytesBase64\":\"{}\",\"signer\":{{\"key\":\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl\",\"keylog\":\"keylog1:{}\",\"signature\":\"-----BEGIN SSH SIGNATURE-----\\nAAAA\\n-----END SSH SIGNATURE-----\"}}}}",
             encode_base64(b"tampered_venue_record"),
@@ -1036,11 +1773,9 @@ mod tests {
             .unwrap()
             .contains("venue signature invalid"));
 
-        let (st, body) = http_call(addr, "GET", "/api/v1/venues", &[]);
-        assert_eq!(st, 200);
-        assert!(std::str::from_utf8(&body).unwrap().contains("\"venues\":[]"));
-
         let missing_venue = format!("venue1:{}", "9".repeat(64));
+        let (st, _) = http_call(addr, "GET", &format!("/api/v1/venues/{missing_venue}"), &[]);
+        assert_eq!(st, 404);
         let (st, _) = http_call(
             addr,
             "GET",
@@ -1050,6 +1785,148 @@ mod tests {
         assert_eq!(st, 404);
 
         server.shutdown();
+
+        // 5. Explicit local unauthenticated vault CAS test (verifies vault/<prefix>/<hex>.bin + tamper + size cap)
+        let mut local_cfg = NodeConfig::local(&dir);
+        local_cfg.max_vault_bytes = 4096;
+        local_cfg.allow_unauthenticated_local_vault = true;
+        let server2 = NodeServer::bind(local_cfg).unwrap();
+        let addr2 = server2.addr();
+
+        let (st, _) = http_call(
+            addr2,
+            "PUT",
+            &format!("/api/v1/vault/{digest}"),
+            cipher_bytes,
+        );
+        assert_eq!(st, 201);
+        let hex = &digest["cipher1:".len()..];
+        assert!(dir.join("vault/cipher1").join(format!("{hex}.bin")).exists());
+
+        let (st, fetched) = http_call(addr2, "GET", &format!("/api/v1/vault/{digest}"), &[]);
+        assert_eq!(st, 200);
+        assert_eq!(fetched.as_slice(), cipher_bytes);
+
+        let (st, _) = http_call(
+            addr2,
+            "PUT",
+            &format!("/api/v1/vault/{digest}"),
+            b"TAMPERED_BYTES",
+        );
+        assert_eq!(st, 400);
+
+        let big = vec![0x41u8; 5000];
+        let big_digest = format!("cipher1:{}", to_hex(&sha256(&big)));
+        let (st, _) = http_call(addr2, "PUT", &format!("/api/v1/vault/{big_digest}"), &big);
+        assert_eq!(st, 413);
+
+        server2.shutdown();
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn identity_register_prevents_keylog_rollback_and_persists_across_restart() {
+        let vectors_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../packages/protocol/test-vectors/release-signed-v1.json");
+        let doc = parse_json(&fs::read_to_string(&vectors_path).unwrap()).unwrap();
+        let y_two = doc
+            .get("logs")
+            .unwrap()
+            .get("y with two suites")
+            .unwrap()
+            .get("entries")
+            .unwrap()
+            .as_array()
+            .unwrap();
+        assert_eq!(y_two.len(), 2);
+
+        let to_wire = |slice: &[JsonValue]| -> Vec<SignedKeylogEntry> {
+            slice
+                .iter()
+                .map(|e| SignedKeylogEntry {
+                    bytes: from_hex(e.get("bytes").unwrap().as_str().unwrap()).unwrap(),
+                    signatures: e
+                        .get("signatures")
+                        .unwrap()
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|s| s.as_str().unwrap().to_owned())
+                        .collect(),
+                })
+                .collect()
+        };
+
+        let full_log = to_wire(y_two);
+        let prefix_log = to_wire(&y_two[..1]);
+        let software_only = to_wire(
+            doc.get("logs")
+                .unwrap()
+                .get("plain")
+                .unwrap()
+                .get("entries")
+                .unwrap()
+                .as_array()
+                .unwrap(),
+        );
+
+        let dir = temp_node_dir("keylog-rollback");
+        let cfg = NodeConfig::local(&dir);
+        let server = NodeServer::bind(cfg.clone()).unwrap();
+        let addr = server.addr();
+
+        // Software-only identity MUST be rejected (400) when require_hardware == true
+        let (st, _) = http_call(
+            addr,
+            "POST",
+            "/api/v1/identities",
+            serialize_keylog_entries_json(&software_only).as_bytes(),
+        );
+        assert_eq!(st, 400);
+
+        // Register 2-entry hardware keylog -> 201 Created
+        let (st, _) = http_call(
+            addr,
+            "POST",
+            "/api/v1/identities",
+            serialize_keylog_entries_json(&full_log).as_bytes(),
+        );
+        assert_eq!(st, 201);
+
+        // Re-register identical keylog -> 200 OK idempotent
+        let (st, _) = http_call(
+            addr,
+            "POST",
+            "/api/v1/identities",
+            serialize_keylog_entries_json(&full_log).as_bytes(),
+        );
+        assert_eq!(st, 200);
+
+        // Replaying older 1-entry prefix MUST return 409 Conflict ("Key log rollback refused.")!
+        let (st, body) = http_call(
+            addr,
+            "POST",
+            "/api/v1/identities",
+            serialize_keylog_entries_json(&prefix_log).as_bytes(),
+        );
+        assert_eq!(st, 409);
+        assert!(std::str::from_utf8(&body)
+            .unwrap()
+            .contains("Key log rollback refused"));
+
+        server.shutdown();
+
+        // Restart node from same data_dir — persisted identity still blocks rollback!
+        let server2 = NodeServer::bind(cfg).unwrap();
+        let (st, _) = http_call(
+            server2.addr(),
+            "POST",
+            "/api/v1/identities",
+            serialize_keylog_entries_json(&prefix_log).as_bytes(),
+        );
+        assert_eq!(st, 409);
+        server2.shutdown();
+
         let _ = fs::remove_dir_all(&dir);
     }
 }

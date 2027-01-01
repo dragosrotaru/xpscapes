@@ -292,12 +292,14 @@ pub struct BenchmarkReport {
 impl BenchmarkReport {
     /// Emits crisp JSON metrics for direct Rust vs TypeScript comparison.
     pub fn to_json(&self) -> String {
+        let escaped_manifest = escape_json(&self.manifest_id);
         format!(
             concat!(
                 "{{\n",
                 "  \"engine\": \"rust\",\n",
                 "  \"title\": \"{}\",\n",
                 "  \"manifest_id\": \"{}\",\n",
+                "  \"manifest_digest\": \"{}\",\n",
                 "  \"scene\": \"{}\",\n",
                 "  \"width\": {},\n",
                 "  \"height\": {},\n",
@@ -316,7 +318,8 @@ impl BenchmarkReport {
                 "}}"
             ),
             escape_json(&self.title),
-            escape_json(&self.manifest_id),
+            escaped_manifest,
+            escaped_manifest,
             escape_json(&self.scene),
             self.width,
             self.height,
@@ -342,9 +345,15 @@ fn escape_json(s: &str) -> String {
         match ch {
             '"' => out.push_str("\\\""),
             '\\' => out.push_str("\\\\"),
+            '\u{08}' => out.push_str("\\b"),
+            '\u{0C}' => out.push_str("\\f"),
             '\n' => out.push_str("\\n"),
             '\r' => out.push_str("\\r"),
             '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => {
+                use std::fmt::Write;
+                let _ = write!(out, "\\u{:04x}", c as u32);
+            }
             c => out.push(c),
         }
     }

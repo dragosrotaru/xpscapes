@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::fs;
 use std::path::Path;
+use std::sync::Arc;
 
 use xpscapes_protocol::codec::{parse_json, JsonValue};
 use xpscapes_protocol::sha256::{is_valid_sha256_id, sha256, to_hex};
@@ -24,11 +25,6 @@ pub const MAX_TEXT_ENTRY_BYTES: usize = 65_536;
 const MEDIA_EXTENSIONS: [&str; 16] = [
     ".png", ".jpg", ".jpeg", ".webp", ".svg", ".gif", ".glb", ".obj", ".stl", ".wav", ".mp3",
     ".ogg", ".flac", ".m4a", ".mp4", ".webm",
-];
-
-const PROGRAM_EXTENSIONS: [&str; 12] = [
-    ".html", ".css", ".js", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".wav", ".mp3", ".woff2",
-    ".svg", // note: package.ts allows html|css|js|png|jpg|jpeg|gif|webp|wav|mp3|woff2
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -58,8 +54,8 @@ pub struct PackedScape {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnpackedScape {
     pub id: String,
-    pub files: BTreeMap<String, Vec<u8>>,
-    pub programs: BTreeMap<String, Vec<u8>>,
+    pub files: BTreeMap<String, Arc<[u8]>>,
+    pub programs: BTreeMap<String, Arc<[u8]>>,
     pub book: Option<String>,
     pub rows: Vec<ManifestRow>,
 }
@@ -150,7 +146,6 @@ fn is_program_path(path: &str) -> bool {
     const PROG_EXTS: [&str; 11] = [
         ".html", ".css", ".js", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".wav", ".mp3", ".woff2",
     ];
-    let _ = PROGRAM_EXTENSIONS;
     PROG_EXTS
         .iter()
         .any(|ext| tail.len() > ext.len() && tail.ends_with(ext))
@@ -327,13 +322,15 @@ pub fn pack_scape(files: &BTreeMap<String, Vec<u8>>) -> Result<PackedScape, Arch
     })
 }
 
-/// Collects all packed files from a Scape directory (rejecting symlinks on packed paths).
+/// Collects all packed files from a Scape directory (rejecting symlinks and oversized files).
 pub fn collect_dir_files(root: &Path) -> Result<BTreeMap<String, Vec<u8>>, ArchiveError> {
     let mut out = BTreeMap::new();
+    let mut total_bytes: usize = 0;
     fn walk(
         dir: &Path,
         rel: &str,
         out: &mut BTreeMap<String, Vec<u8>>,
+        total_bytes: &mut usize,
     ) -> Result<(), ArchiveError> {
         let entries = fs::read_dir(dir)
             .map_err(|e| ArchiveError(format!("Cannot read directory {}: {e}", dir.display())))?;
@@ -362,17 +359,29 @@ pub fn collect_dir_files(root: &Path) -> Result<BTreeMap<String, Vec<u8>>, Archi
             }
             if meta.is_dir() {
                 if matches!(name, "content" | "statements") || !rel.is_empty() {
-                    walk(&full, &path_rel, out)?;
+                    walk(&full, &path_rel, out, total_bytes)?;
                 }
             } else if meta.is_file() && is_packed_path(&path_rel) {
+                let file_len = usize::try_from(meta.len())
+                    .map_err(|_| ArchiveError("The selection is too large.".into()))?;
+                let next_total = total_bytes
+                    .checked_add(file_len)
+                    .ok_or_else(|| ArchiveError("The selection is too large.".into()))?;
+                if file_len > MAX_BYTES || next_total > MAX_BYTES || out.len() >= MAX_FILES {
+                    return Err(ArchiveError("The selection is too large.".into()));
+                }
                 let bytes = fs::read(&full)
                     .map_err(|e| ArchiveError(format!("Cannot read {}: {e}", full.display())))?;
+                *total_bytes = total_bytes
+                    .checked_add(bytes.len())
+                    .filter(|&n| n <= MAX_BYTES)
+                    .ok_or_else(|| ArchiveError("The selection is too large.".into()))?;
                 out.insert(path_rel, bytes);
             }
         }
         Ok(())
     }
-    walk(root, "", &mut out)?;
+    walk(root, "", &mut out, &mut total_bytes)?;
     Ok(out)
 }
 
@@ -452,9 +461,9 @@ pub fn unpack_scape(
         return Err(ArchiveError("Invalid manifest encoding.".into()));
     }
 
-    let mut files = BTreeMap::new();
-    let mut objects: BTreeMap<String, Vec<u8>> = BTreeMap::new();
-    let mut programs = BTreeMap::new();
+    let mut files: BTreeMap<String, Arc<[u8]>> = BTreeMap::new();
+    let mut objects: BTreeMap<String, Arc<[u8]>> = BTreeMap::new();
+    let mut programs: BTreeMap<String, Arc<[u8]>> = BTreeMap::new();
     let mut offset = ARCHIVE_PREFIX_LEN + manifest_len;
 
     for row in &rows {
@@ -462,7 +471,7 @@ pub fn unpack_scape(
             if existing.len() != row.size {
                 return Err(ArchiveError("File length mismatch.".into()));
             }
-            existing.clone()
+            Arc::clone(existing)
         } else {
             if offset + row.size > data.len() {
                 return Err(ArchiveError("Incomplete file.".into()));
@@ -471,13 +480,13 @@ pub fn unpack_scape(
             if digest_bytes(slice) != row.digest {
                 return Err(ArchiveError(format!("File digest mismatch for {}", row.path)));
             }
-            let vec = slice.to_vec();
-            objects.insert(row.digest.clone(), vec.clone());
+            let shared: Arc<[u8]> = Arc::from(slice);
+            objects.insert(row.digest.clone(), Arc::clone(&shared));
             offset += row.size;
-            vec
+            shared
         };
         if file_role(&row.path)? == FileRole::Program {
-            programs.insert(row.path.clone(), body.clone());
+            programs.insert(row.path.clone(), Arc::clone(&body));
         }
         files.insert(row.path.clone(), body);
     }
